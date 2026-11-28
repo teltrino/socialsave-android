@@ -32,9 +32,10 @@ Create your own release keystore with JDK `keytool` or Android Studio. Copy `sig
 
 ```powershell
 .\build.ps1 -Configuration Release -SigningProperties C:/private/tellawy-signing.properties
+.\build.ps1 -Configuration Release -SigningProperties C:/private/tellawy-signing.properties -Abi arm64-v8a
 ```
 
-Or use Gradle directly:
+The helper produces the universal APK by default. Pass `-Abi` with a supported ABI for a smaller APK. The helper writes a SHA-256 file alongside each APK. To select an ABI directly through Gradle, pass `-PtargetAbi=arm64-v8a` to the command below.
 
 ```sh
 bash ./gradlew assembleRelease -PsigningProperties=/private/tellawy-signing.properties
@@ -46,7 +47,7 @@ Never upload keystores, passwords, `.tools/`, `local.properties`, or `.env` file
 
 ## Engine and dependency provenance
 
-The pinned official yt-dlp asset and its SHA-256 manifest are in `app/src/main/assets/engine/`. They allow the app to start with a known engine before checking for updates. Do not replace that asset without updating and verifying the manifest. The wrapper brings Python, QuickJS, and FFmpeg native libraries for the configured ABIs.
+The official yt-dlp engine is bundled as `app/src/main/res/raw/ytdlp`, which overrides the Android wrapper's default engine resource. The digest and version are recorded in `app/src/main/assets/engine/version.json`. Update and verify this manifest when replacing the engine. The wrapper brings Python, QuickJS, and FFmpeg native libraries for the configured ABIs.
 
 See [third-party notices](../THIRD_PARTY_NOTICES.md) for the dependency/source map. If redistributing native binaries, preserve their notices and provide corresponding source as required by their licenses.
 

@@ -2,9 +2,9 @@
 
 There is no analytics SDK, advertising SDK, app account, or application backend in this source tree.
 
-- Source websites receive extraction/download requests, including normal request information such as the device's public IP address. YouTube previews use YouTube's oEmbed endpoint.
+- Source websites receive extraction/download requests, including normal request information such as the device's public IP address. YouTube previews use YouTube's oEmbed endpoint. When requested, playlist sync retrieves the saved playlist URL from YouTube.
 - The app checks GitHub for official yt-dlp releases when opened, with a five-minute cooldown for rapid reopens. Newer engines and checksums come from the official project. yt-dlp may fetch its official EJS components when required.
-- Preview metadata, completed-file names, engine version, download state, and recent error details are stored locally. Media is saved to `Downloads/Tellawy downloader`.
+- Preview metadata, saved playlist links, job state, completed-file references, engine version, and recent error details are stored locally. Media is saved to `Downloads/Tellawy downloader`. Audio playback reads files from the device.
 - Copy details places diagnostic text on the clipboard only when requested. Error output can include source URLs; review it before sharing publicly.
 - Notifications, foreground-service permissions, and a wake lock support ongoing downloads. Broad file-storage permission is not requested; MediaStore publishes completed files.
 

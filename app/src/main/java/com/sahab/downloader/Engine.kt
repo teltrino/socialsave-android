@@ -33,15 +33,20 @@ object Engine {
 
     private fun prepare(context: Context) {
         if (initialized) return
-        YoutubeDL.getInstance().init(context)
-        FFmpeg.getInstance().init(context)
         val prefs = context.getSharedPreferences("engine", Context.MODE_PRIVATE)
         val manifest = JSONObject(context.assets.open("engine/version.json").bufferedReader().use { it.readText() }.trimStart('\uFEFF'))
         val bundled = manifest.getString("version")
         val binary = binary(context)
-        if (!binary.exists() || prefs.getString("version", "").orEmpty() < bundled) {
-            val bytes = context.assets.open("engine/yt-dlp").use { it.readBytes() }
-            check(sha256(bytes) == manifest.getString("sha256")) { "Bundled engine integrity check failed" }
+        val needsBundled = !binary.exists() || prefs.getString("version", "").orEmpty() < bundled
+        // Override the wrapper's raw resource so the APK carries only one engine.
+        val bytes = if (needsBundled) {
+            context.resources.openRawResource(R.raw.ytdlp).use { it.readBytes() }.also {
+                check(sha256(it) == manifest.getString("sha256")) { "Bundled engine integrity check failed" }
+            }
+        } else null
+        YoutubeDL.getInstance().init(context)
+        FFmpeg.getInstance().init(context)
+        if (bytes != null) {
             install(binary, bytes)
             prefs.edit().putString("version", bundled).apply()
         }
@@ -127,8 +132,8 @@ object Engine {
 
     fun version(context: Context): String = context.getSharedPreferences("engine", Context.MODE_PRIVATE).getString("version", "Preparing…").orEmpty()
 
-    fun request(context: Context, link: String, recovery: Boolean = false) = YoutubeDLRequest(link).apply {
-        addOption("--no-playlist")
+    fun request(context: Context, link: String, recovery: Boolean = false, playlist: Boolean = false) = YoutubeDLRequest(link).apply {
+        addOption(if (playlist) "--yes-playlist" else "--no-playlist")
         addOption("--cache-dir", File(context.cacheDir, "yt-dlp").absolutePath)
         addOption("--socket-timeout", "60")
         addOption("--retries", "3")

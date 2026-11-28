@@ -37,9 +37,9 @@ jobs:
           python3 - <<'PY'
           import hashlib, json
           from pathlib import Path
-          root = Path('app/src/main/assets/engine')
-          manifest = json.loads((root / 'version.json').read_text(encoding='utf-8-sig'))
-          assert hashlib.sha256((root / 'yt-dlp').read_bytes()).hexdigest() == manifest['sha256']
+          root = Path('app/src/main')
+          manifest = json.loads((root / 'assets/engine/version.json').read_text(encoding='utf-8-sig'))
+          assert hashlib.sha256((root / 'res/raw/ytdlp').read_bytes()).hexdigest() == manifest['sha256']
           PY
       - name: Test, lint, and build
         run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug

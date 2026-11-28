@@ -4,6 +4,11 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val targetAbi = providers.gradleProperty("targetAbi").orNull
+require(targetAbi == null || targetAbi in supportedAbis) {
+    "targetAbi must be one of ${supportedAbis.joinToString()}"
+}
 android {
     namespace = "com.sahab.downloader"
     compileSdk = 35
@@ -11,9 +16,9 @@ android {
         applicationId = "com.sahab.downloader"
         minSdk = 31
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        versionCode = 4
+        versionName = "0.4.0"
+        ndk { abiFilters += targetAbi?.let(::listOf) ?: supportedAbis }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -5,7 +5,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-native%20Android-7F52FF)
 ![License GPLv3](https://img.shields.io/badge/license-GPLv3-blue)
 
-**Save videos and short-form media from supported websites directly on your Android phone.**
+**Save videos and music from supported websites, sync YouTube playlists, and listen offline on Android.**
 
 SocialSave is the public repository for **Tellawy downloader**, the name currently shown in the Android app. It started as a personal YouTube downloader and grew through real-device testing into a small, open-source media tool powered by yt-dlp and FFmpeg.
 
@@ -18,10 +18,12 @@ Paste a link or share it from another app, choose MP4 video or MP3 audio, and sa
 - Android share-sheet support and automatic link previews.
 - Lightweight, cached YouTube previews without waiting for full format extraction.
 - MP4 resolution choices and separate MP3 bitrate choices.
-- Foreground downloads with progress notifications.
+- A persistent sequential queue with progress, cancellation, and retry.
+- Saved YouTube playlists with on-demand MP3 sync and full MP4 batch downloads.
+- An offline library with in-app audio playback, headset and lock-screen controls, and access to downloaded videos.
 - FFmpeg audio conversion and video/audio merging or remuxing.
 - Saving through Android MediaStore to `Downloads/Tellawy downloader`, without broad storage permission.
-- Local download history and readable, copyable error details.
+- Per-download status and readable, copyable error details.
 - Bounded network retries, player-data caching, and one IPv4 recovery attempt for transient failures.
 - Background updates of the official download engine, verified against upstream SHA-256 checksums and installed atomically.
 
@@ -37,12 +39,17 @@ These are manual observations, not a compatibility guarantee. Website changes, a
 
 ## Getting started
 
-**Requires Android 12 or newer.** The universal APK includes arm64-v8a, armeabi-v7a, and x86_64 native libraries. Its size reflects the bundled Python, JavaScript runtime, and FFmpeg components.
+**Requires Android 12 or newer.** Both APK editions include the same features. The universal APK is useful when sharing one file with people on different devices.
+
+| 0.4.0 APK | Native architectures | Size |
+| --- | --- | ---: |
+| ARM64 | arm64-v8a | 57.3 MiB |
+| Universal | arm64-v8a, armeabi-v7a, x86_64 | 149.4 MiB |
 
 1. Obtain the maintainer-signed APK from [Releases](https://github.com/teltrino/socialsave-android/releases), when available, or [build a debug APK](docs/BUILDING.md).
 2. Install it and allow notifications if you want download progress outside the app.
-3. Share or paste a supported public link, select your output and quality, and tap **Download**.
-4. Find the completed file in **Downloads / Tellawy downloader**.
+3. Share or paste a supported link for one download, or add a public or unlisted YouTube playlist from **Playlists**.
+4. Follow progress in **Queue** and open completed items from **Library** or **Downloads / Tellawy downloader**.
 
 The engine checks for updates in the background when the app opens. Existing users can install maintainer-signed updates over older versions. Self-built debug or independently signed APKs cannot replace the maintainer-signed app.
 
@@ -66,11 +73,9 @@ No release signing keys are required for a debug build. See the [build guide](do
 
 ## Testing and limitations
 
-The current eight JVM tests cover error preservation, canonical YouTube link handling, and network-failure classification. CI also builds a debug APK and runs Android lint. The maintainer has manually tested downloads on an OPPO Reno4 running Android 12; this does not replace a wider device test matrix.
+JVM tests cover error preservation, YouTube link and playlist normalization, and network-failure classification. CI also builds a debug APK and runs Android lint. Earlier releases were tested on an OPPO Reno4 running Android 12.
 
-There is one download at a time. Persistent queues, playlists, pause/resume controls, cookie import, and automatic restart after force-stop are not implemented. Large files need storage for staging and the final copy. Manufacturer battery policies and Android background-service limits still apply. Source quality limits output quality; higher MP3 bitrate cannot recover detail missing from the source.
-
-Possible next steps include broader device testing, persistent jobs, cancellation controls, and a more modular UI. These are ideas, not promised features.
+Playlists are fetched on demand from YouTube. Account-private lists such as Liked videos and Watch Later require access that a shared URL cannot provide. The queue transfers one item at a time. After a force-stop, reopen the app to continue queued work. Interrupted items restart from the beginning. Large files need room for staging and the final copy. Manufacturer battery policies and Android background-service limits still apply. Source quality limits output quality.
 
 ## Contributions and acknowledgments
 

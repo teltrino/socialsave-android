@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Redesigned the app around Download, Playlists, Queue, and Library.
+- Added on-demand YouTube playlist sync for offline audio and MP4 batch downloads.
+- Added a durable download queue with cancellation, retry, progress, and media references.
+- Added offline audio playback with Android media controls.
+- Added optional per-architecture APKs and removed the duplicate bundled yt-dlp resource.
+
 ## 0.3.0
 
 - Lightweight YouTube previews with a bounded 24-hour metadata cache.
