@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
 import java.io.File
@@ -44,6 +45,10 @@ class DocumentationScreens : Instrumentation() {
             })
             try {
                 waitFor("video preview") { findNode { it.text?.startsWith("Big Buck Bunny") == true } }
+                runOnMainSync { activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
+                waitFor("navigation after dismissing the keyboard") {
+                    findNode { it.contentDescription?.toString() == "Queue" }
+                }
                 capture("01-download.png")
 
                 click("Queue") { it.contentDescription?.toString() == "Queue" }
