@@ -17,8 +17,8 @@ if adb shell pm path "$package" | grep -q '^package:'; then
   exit 1
 fi
 
-adb shell wm size 1080x2400
-adb shell wm density 400
+adb shell wm size reset
+adb shell wm density 240
 adb shell settings put system font_scale 1.0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard

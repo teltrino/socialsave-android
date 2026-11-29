@@ -49,10 +49,6 @@ jobs:
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-front none -camera-back none
           script: |
-            adb shell wm size 1080x2400
-            adb shell wm density 400
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
             mkdir -p build/screenshot-diagnostics
             bash tools/capture-android-screenshots.sh || { result=$?; adb logcat -d -v threadtime > build/screenshot-diagnostics/logcat.txt || true; exit "$result"; }
       - name: Upload real Android captures
