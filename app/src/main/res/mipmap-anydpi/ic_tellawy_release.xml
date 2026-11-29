@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <path
+        android:fillColor="@color/tellawy_launcher_background"
+        android:pathData="M23,3 H73 Q93,3 93,23 V73 Q93,93 73,93 H23 Q3,93 3,73 V23 Q3,3 23,3 Z" />
+    <path
+        android:fillColor="@color/tellawy_launcher_ink"
+        android:pathData="@string/tellawy_mark_path" />
+</vector>

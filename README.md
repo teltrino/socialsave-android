@@ -1,88 +1,80 @@
-# SocialSave for Android
+<img src="docs/images/tellawy-icon.png" width="64" height="64" alt="Tellawy Downloader app icon">
 
-[![Android checks](https://github.com/teltrino/socialsave-android/actions/workflows/android.yml/badge.svg)](https://github.com/teltrino/socialsave-android/actions/workflows/android.yml)
-![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84)
-![Kotlin](https://img.shields.io/badge/Kotlin-native%20Android-7F52FF)
-![License GPLv3](https://img.shields.io/badge/license-GPLv3-blue)
+# Tellawy Downloader for Android
 
-**Save videos and music from supported websites, sync YouTube playlists, and listen offline on Android.**
+[![Android checks](https://github.com/teltrino/socialsave-android/actions/workflows/android.yml/badge.svg)](https://github.com/teltrino/socialsave-android/actions/workflows/android.yml) ![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84) [![GPLv3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
-SocialSave is the public repository for **Tellawy downloader**, the name currently shown in the Android app. It started as a personal YouTube downloader and grew through real-device testing into a small, open-source media tool powered by yt-dlp and FFmpeg.
+**Save video and audio from supported links, organize downloads, and listen offline.**
 
-Paste a link or share it from another app, choose MP4 video or MP3 audio, and save the result to Downloads. Extraction and conversion run on the phone; no application backend or account is needed.
+Tellawy Downloader is the Android app in the SocialSave repository. Paste a link or share one from another app to save it as MP4 or MP3. Downloads, conversion, and playback run on the device, with no app account or application server required.
 
-[Installation](docs/INSTALLATION.md) · [Build from source](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md) · [Report an issue](https://github.com/teltrino/socialsave-android/issues)
+[Screenshots](#screenshots) · [Get started](#get-started) · [Build from source](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md)
 
-## Features
+## Screenshots
 
-- Android share-sheet support and automatic link previews.
-- Lightweight, cached YouTube previews without waiting for full format extraction.
-- MP4 resolution choices and separate MP3 bitrate choices.
-- A persistent sequential queue with progress, cancellation, and retry.
-- Saved YouTube playlists with on-demand MP3 sync and full MP4 batch downloads.
-- An offline library with in-app audio playback, headset and lock-screen controls, and access to downloaded videos.
-- FFmpeg audio conversion and video/audio merging or remuxing.
-- Saving through Android MediaStore to `Downloads/Tellawy downloader`, without broad storage permission.
-- Per-download status and readable, copyable error details.
-- Bounded network retries, player-data caching, and one IPv4 recovery attempt for transient failures.
-- Background updates of the official download engine, verified against upstream SHA-256 checksums and installed atomically.
+Captured in Tellawy Downloader 1.0.0 on an Android emulator with demo media and playlists. Select a screenshot to open it at full size.
 
-## Source support
+<p>
+  <a href="docs/screenshots/01-download.png"><img src="docs/screenshots/01-download.png" width="210" alt="Download screen with link input, MP3 and MP4 options, and playlist setup"></a>
+  <a href="docs/screenshots/02-queue.png"><img src="docs/screenshots/02-queue.png" width="210" alt="Download queue with status filters and individual entries"></a>
+  <a href="docs/screenshots/03-playlists.png"><img src="docs/screenshots/03-playlists.png" width="210" alt="Playlists screen with saved collections"></a>
+</p>
+<p>
+  <a href="docs/screenshots/04-library.png"><img src="docs/screenshots/04-library.png" width="210" alt="Offline library with search and audio and video filters"></a>
+  <a href="docs/screenshots/05-now-playing.png"><img src="docs/screenshots/05-now-playing.png" width="210" alt="Now Playing screen with cover art, playback controls, and Up Next"></a>
+</p>
 
-| Source | What has been tested |
-| --- | --- |
-| YouTube | Videos, MP3/MP4 downloads, and Shorts tested by the maintainer on a physical device. |
-| Instagram | Reels reported working in the maintainer's manual tests. |
-| X / Twitter and other sites | Depend on yt-dlp's extractor support; not independently verified for this app. |
+## What you can do
 
-These are manual observations, not a compatibility guarantee. Website changes, account requirements, regional restrictions, and network conditions can affect availability. The app does not provide cookie/account import or DRM circumvention. Use it for media you are permitted to download.
+- **Download from a link.** Paste or share a link, check its preview, then choose an MP4 resolution or an MP3 bitrate. Video quality depends on what the source offers.
+- **Manage your queue.** Check progress, filter downloads by status, cancel active work, and retry or clear failed and canceled entries.
+- **Build playlists.** Create collections from local downloads or link a public or unlisted YouTube playlist for on-demand MP3 or MP4 downloads. Reorder tracks, remove them from individual playlists, and keep the original downloads in your library. New items go to the end of a linked playlist once you set a custom order.
+- **Browse and play offline.** Search and filter your library, then share completed files or play audio with Shuffle, Repeat, Up Next, and Android lock-screen controls.
 
-## Getting started
+## Get started
 
-**Requires Android 12 or newer.** Both APK editions include the same features. The universal APK is useful when sharing one file with people on different devices.
+Use a phone or tablet running **Android 12 or later**. Build a debug APK with the [build guide](docs/BUILDING.md), or follow the [installation guide](docs/INSTALLATION.md) if you already have a maintainer-signed APK. For an in-place update, use an APK signed with the same key as the version on the device.
 
-| 0.4.0 APK | Native architectures | Size |
+| 1.0.0 APK | Device architectures | Size |
 | --- | --- | ---: |
-| ARM64 | arm64-v8a | 57.3 MiB |
-| Universal | arm64-v8a, armeabi-v7a, x86_64 | 149.4 MiB |
+| ARM64 | `arm64-v8a` | 57.4 MiB |
+| Universal | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.6 MiB |
 
-1. Obtain the maintainer-signed APK from [Releases](https://github.com/teltrino/socialsave-android/releases), when available, or [build a debug APK](docs/BUILDING.md).
-2. Install it and allow notifications if you want download progress outside the app.
-3. Share or paste a supported link for one download, or add a public or unlisted YouTube playlist from **Playlists**.
-4. Follow progress in **Queue** and open completed items from **Library** or **Downloads / Tellawy downloader**.
+1. Open **Download** and paste a link, or share it to Tellawy from another app.
+2. Choose **MP4** or **MP3**, select the quality, and start the download.
+3. Find completed files in **Library** and in `Downloads/Tellawy downloader`. Android MediaStore makes the files available to other apps.
+4. To import a YouTube playlist, select **Set up new playlist** or open the **Playlists** tab.
 
-The engine checks for updates in the background when the app opens. Existing users can install maintainer-signed updates over older versions. Self-built debug or independently signed APKs cannot replace the maintainer-signed app.
+## Supported sources and limits
+
+Earlier releases were tested on an OPPO Reno4 running Android 12 with YouTube videos and Shorts, MP3 and MP4 downloads, and Instagram Reels. Results on other sites depend on yt-dlp and can change as those sites change.
+
+YouTube playlist sync needs a public or unlisted playlist. Account-private lists such as **Liked videos** and **Watch Later** require account access. Tellawy has no account or cookie import. Download only media you have permission to save.
+
+The queue processes one item at a time. If Android stops the app, reopen it and select **Resume queue** in the **Queue** tab. Interrupted downloads restart from the beginning, and large files need space for staging and the final copy.
 
 ## Development
 
-Kotlin · Android platform views · Foreground Service · MediaStore · yt-dlp / youtubedl-android · FFmpeg · JUnit · GitHub Actions
+Tellawy is built in Kotlin with native Android views. It uses yt-dlp for extraction, FFmpeg for conversion, SQLite for the queue and playlists, and Android MediaStore and MediaSession for files and playback controls.
 
-With JDK 17 and Android SDK 35 configured:
+With **JDK 17** and **Android SDK 35** installed, run the checks and build on Linux or macOS.
 
 ```sh
-# Linux / macOS
 bash ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
+On Windows, use the Gradle wrapper in PowerShell.
+
 ```powershell
-# Windows
 .\gradlew.bat testDebugUnitTest lintDebug assembleDebug
 ```
 
-No release signing keys are required for a debug build. See the [build guide](docs/BUILDING.md) for signed releases and the [architecture notes](docs/ARCHITECTURE.md) for the main components and tradeoffs.
+The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions checks the bundled engine checksum, runs unit tests and Android lint, and builds the debug APK. See the [build guide](docs/BUILDING.md) for APK variants and signing.
 
-## Testing and limitations
+## Contributing and licensing
 
-JVM tests cover error preservation, YouTube link and playlist normalization, and network-failure classification. CI also builds a debug APK and runs Android lint. Earlier releases were tested on an OPPO Reno4 running Android 12.
+[Contributions](CONTRIBUTING.md) and [bug reports](https://github.com/teltrino/socialsave-android/issues) are welcome. Helpful reports include the device, Android and app versions, the affected source, and redacted error details.
 
-Playlists are fetched on demand from YouTube. Account-private lists such as Liked videos and Watch Later require access that a shared URL cannot provide. The queue transfers one item at a time. After a force-stop, reopen the app to continue queued work. Interrupted items restart from the beginning. Large files need room for staging and the final copy. Manufacturer battery policies and Android background-service limits still apply. Source quality limits output quality.
+This project was developed iteratively with Codex as an AI development collaborator. The maintainer led product decisions, physical-device testing, feedback, and release review. Extraction and conversion are powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp), [youtubedl-android](https://github.com/yausername/youtubedl-android), and [FFmpeg](https://ffmpeg.org/).
 
-## Contributions and acknowledgments
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports with device/version details and redacted error output are especially useful.
-
-This project was developed iteratively with Codex as an AI development collaborator. Product decisions, physical-device testing, feedback, and release review are led by the maintainer. The extraction and media-processing capabilities come from the upstream projects, not a newly implemented downloader engine.
-
-## License
-
-The app source is licensed under [GNU GPL v3](LICENSE), without warranty. Dependencies retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for provenance and source references. When redistributing a build, preserve its notices and provide the corresponding source required by the applicable licenses.
+Tellawy’s source is licensed under the [GNU General Public License v3](LICENSE). Bundled components retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) for provenance and source references.

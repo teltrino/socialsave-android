@@ -25,6 +25,11 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.widget.Toast
+import java.util.concurrent.atomic.AtomicReference
+
+enum class AudioRepeatMode { OFF, ALL, ONE }
+
+data class PlaybackQueueItem(val jobId: Long, val title: String)
 
 data class AudioPlaybackState(
     val jobId: Long,
@@ -34,7 +39,11 @@ data class AudioPlaybackState(
     val durationMs: Long,
     val preparing: Boolean,
     val hasNext: Boolean,
-    val hasPrevious: Boolean
+    val hasPrevious: Boolean,
+    val playlistId: Long?,
+    val shuffle: Boolean,
+    val repeatMode: AudioRepeatMode,
+    val upNext: List<PlaybackQueueItem>
 )
 
 class PlaybackService : Service() {
@@ -49,23 +58,31 @@ class PlaybackService : Service() {
         private const val PREVIOUS = "previous"
         private const val STOP = "stop"
         private const val SEEK = "seek"
+        private const val SKIP_TO = "skipTo"
+        private const val TOGGLE_SHUFFLE = "toggleShuffle"
+        private const val CYCLE_REPEAT = "cycleRepeat"
+        private const val UPDATE_PLAYLIST = "updatePlaylist"
         private const val IDLE_LIMIT_MS = 10 * 60_000L
+
+        private val pendingSelection = AtomicReference<Selection?>()
+        private val pendingUpdate = AtomicReference<PlaylistUpdate?>()
 
         @Volatile
         var state: AudioPlaybackState? = null
             private set
 
-        fun play(context: Context, jobs: List<DownloadJob>, startId: Long) {
-            val ids = jobs.asSequence()
-                .filter { it.state == DownloadState.COMPLETE && it.request.kind == MediaKind.AUDIO && it.uri != null }
-                .map { it.id }
-                .distinct()
-                .toList()
-            if (ids.isEmpty()) return
-            val intent = Intent(context, PlaybackService::class.java).setAction(PLAY_SELECTION)
-                .putExtra("jobs", ids.toLongArray())
-                .putExtra("start", startId)
-            context.startForegroundService(intent)
+        fun play(context: Context, jobs: List<DownloadJob>, startId: Long, playlistId: Long? = null) {
+            val tracks = audioTracks(jobs)
+            if (tracks.isEmpty()) return
+            // Both components run in this process. The Intent stays small for large libraries.
+            val selection = Selection(tracks, startId, playlistId)
+            pendingSelection.set(selection)
+            try {
+                context.startForegroundService(Intent(context, PlaybackService::class.java).setAction(PLAY_SELECTION))
+            } catch (error: RuntimeException) {
+                pendingSelection.compareAndSet(selection, null)
+                throw error
+            }
         }
 
         fun toggle(context: Context) = command(context, TOGGLE)
@@ -73,15 +90,41 @@ class PlaybackService : Service() {
         fun previous(context: Context) = command(context, PREVIOUS)
         fun stop(context: Context) = command(context, STOP)
         fun seek(context: Context, positionMs: Long) = command(context, SEEK, positionMs)
+        fun skipTo(context: Context, jobId: Long) = command(context, SKIP_TO, jobId)
+        fun toggleShuffle(context: Context) = command(context, TOGGLE_SHUFFLE)
+        fun cycleRepeat(context: Context) = command(context, CYCLE_REPEAT)
 
-        private fun command(context: Context, action: String, positionMs: Long = 0) {
+        fun updatePlaylistOrder(context: Context, playlistId: Long, jobs: List<DownloadJob>) {
+            if (state?.playlistId != playlistId) return
+            val update = PlaylistUpdate(playlistId, audioTracks(jobs))
+            pendingUpdate.set(update)
+            try {
+                command(context, UPDATE_PLAYLIST)
+            } catch (error: RuntimeException) {
+                pendingUpdate.compareAndSet(update, null)
+                throw error
+            }
+        }
+
+        private fun command(context: Context, action: String, value: Long = 0) {
             if (state == null) return
             context.startService(Intent(context, PlaybackService::class.java).setAction(action)
-                .putExtra("position", positionMs))
+                .putExtra("value", value))
         }
+
+        private fun audioTracks(jobs: List<DownloadJob>): List<Track> = jobs.asSequence()
+            .filter { it.state == DownloadState.COMPLETE && it.request.kind == MediaKind.AUDIO }
+            .mapNotNull { job ->
+                val uri = job.uri?.let(Uri::parse)?.takeIf { it.scheme == "content" } ?: return@mapNotNull null
+                Track(job.id, job.request.title.ifBlank { "Saved audio" }, uri)
+            }
+            .distinctBy(Track::id)
+            .toList()
     }
 
     private data class Track(val id: Long, val title: String, val uri: Uri)
+    private data class Selection(val tracks: List<Track>, val startId: Long, val playlistId: Long?)
+    private data class PlaylistUpdate(val playlistId: Long, val tracks: List<Track>)
 
     private val handler = Handler(Looper.getMainLooper())
     private val attributes = AudioAttributes.Builder()
@@ -91,10 +134,14 @@ class PlaybackService : Service() {
     private lateinit var session: MediaSession
     private lateinit var audioManager: AudioManager
     private lateinit var focusRequest: AudioFocusRequest
+    private val settings by lazy { getSharedPreferences(CHANNEL, MODE_PRIVATE) }
+    private val order = AudioPlaybackOrder()
     private var requestedFocus = false
     private var hasFocus = false
-    private var tracks: List<Track> = emptyList()
-    private var index = -1
+    private var tracks = emptyMap<Long, Track>()
+    private var playlistId: Long? = null
+    private var repeatMode = AudioRepeatMode.OFF
+    private val repeatAll get() = repeatMode == AudioRepeatMode.ALL
     private var player: MediaPlayer? = null
     private var prepared = false
     private var wantsPlayback = false
@@ -103,8 +150,12 @@ class PlaybackService : Service() {
     private val stopIfIdle = Runnable { if (!isPlaying()) finishSession() }
     private val tick = object : Runnable {
         override fun run() {
-            updateState()
-            if (isPlaying()) handler.postDelayed(this, 750)
+            val current = state ?: return
+            val source = player ?: return
+            if (!prepared) return
+            val playing = isPlaying()
+            state = current.copy(playing = playing, positionMs = source.currentPosition.toLong())
+            if (playing) handler.postDelayed(this, 750)
         }
     }
 
@@ -116,6 +167,8 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        val savedRepeat = settings.getString("repeat", null)
+        repeatMode = AudioRepeatMode.entries.firstOrNull { it.name == savedRepeat } ?: AudioRepeatMode.OFF
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, "Offline playback", NotificationManager.IMPORTANCE_LOW)
@@ -147,43 +200,52 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            PLAY_SELECTION -> startSelection(intent)
+            PLAY_SELECTION -> {
+                ensureForeground()
+                val selection = pendingSelection.getAndSet(null)
+                if (selection != null) startSelection(selection)
+                else if (state == null) finishSession()
+            }
             PLAY -> setPlaying(true)
             PAUSE -> setPlaying(false)
             TOGGLE -> setPlaying(!isPlaying() && (prepared || !wantsPlayback))
             NEXT -> move(1)
             PREVIOUS -> move(-1)
-            SEEK -> seekTo(intent.getLongExtra("position", 0))
+            SEEK -> seekTo(intent.getLongExtra("value", 0))
+            SKIP_TO -> skipTo(intent.getLongExtra("value", 0))
+            TOGGLE_SHUFFLE -> toggleShuffle()
+            CYCLE_REPEAT -> cycleRepeat()
+            UPDATE_PLAYLIST -> pendingUpdate.getAndSet(null)?.let(::updatePlaylist)
             STOP -> finishSession()
         }
         if (!foreground) stopSelfResult(startId)
         return START_NOT_STICKY
     }
 
-    private fun startSelection(intent: Intent) {
-        if (!foreground) {
-            session.isActive = true
-            startForeground(NOTIFICATION_ID, notification(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            foreground = true
-        }
-        val available = DownloadStore.get(this).playableAudioJobs().associateBy { it.id }
-        val requested = intent.getLongArrayExtra("jobs") ?: LongArray(0)
-        tracks = requested.asSequence().mapNotNull { id ->
-            val job = available[id] ?: return@mapNotNull null
-            val file = job.uri?.let(Uri::parse)?.takeIf { it.scheme == "content" } ?: return@mapNotNull null
-            Track(id, job.request.title, file)
-        }.toList()
-        val first = tracks.indexOfFirst { it.id == intent.getLongExtra("start", -1) }.coerceAtLeast(0)
-        wantsPlayback = true
-        openTrack(first, 1)
+    private fun ensureForeground() {
+        if (foreground) return
+        session.isActive = true
+        startForeground(NOTIFICATION_ID, notification(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        foreground = true
     }
 
-    private fun openTrack(initial: Int, direction: Int) {
+    private fun startSelection(selection: Selection) {
+        playlistId = selection.playlistId
+        tracks = selection.tracks.associateBy(Track::id)
+        order.start(tracks.keys.toList(), selection.startId, settings.getBoolean("shuffle", false))
+        wantsPlayback = true
+        openTrack(requireNotNull(order.currentId), 1)
+    }
+
+    private fun openTrack(firstId: Long, direction: Int, attempted: MutableSet<Long> = mutableSetOf()) {
         clearPlayer()
         handler.removeCallbacks(stopIfIdle)
-        index = initial
-        while (index in tracks.indices) {
-            val track = tracks[index]
+        var candidate: Long? = firstId
+        while (candidate != null) {
+            val id = candidate
+            attempted += id
+            order.select(id)
+            val track = tracks.getValue(id)
             val created = MediaPlayer()
             player = created
             try {
@@ -197,14 +259,15 @@ class PlaybackService : Service() {
                     }
                 }
                 created.setOnCompletionListener { source ->
-                    if (player === source) {
-                        if (index < tracks.lastIndex) openTrack(index + 1, 1)
-                        else finishSession()
-                    }
+                    if (player === source) advanceAfterCompletion()
                 }
                 created.setOnSeekCompleteListener { source -> if (player === source) publishPlayback() }
                 created.setOnErrorListener { source, _, _ ->
-                    if (player === source) openTrack(index + direction, direction)
+                    if (player === source) {
+                        val follow = nextUntried(direction, attempted)
+                        if (follow != null) openTrack(follow, direction, attempted)
+                        else finishUnavailable()
+                    }
                     true
                 }
                 created.setDataSource(this, track.uri)
@@ -218,15 +281,70 @@ class PlaybackService : Service() {
             } catch (_: SecurityException) {
                 clearPlayer()
             }
-            index += direction
+            candidate = nextUntried(direction, attempted)
         }
+        finishUnavailable()
+    }
+
+    private fun nextUntried(direction: Int, attempted: Set<Long>): Long? =
+        order.following(direction, repeatAll).firstOrNull { it !in attempted }
+
+    private fun finishUnavailable() {
         Toast.makeText(this, "No playable audio files at this position", Toast.LENGTH_SHORT).show()
         finishSession()
     }
 
     private fun move(direction: Int) {
-        val next = index + direction
-        if (next in tracks.indices) openTrack(next, direction)
+        order.following(direction, repeatAll).firstOrNull()?.let { openTrack(it, direction) }
+    }
+
+    private fun skipTo(id: Long) {
+        if (!order.following(1, repeatAll).contains(id)) return
+        wantsPlayback = true
+        openTrack(id, 1)
+    }
+
+    private fun advanceAfterCompletion() {
+        if (!wantsPlayback) {
+            publishPlayback()
+            return
+        }
+        val next = order.following(1, repeatAll).firstOrNull()
+        if (order.currentIsMember && (repeatMode == AudioRepeatMode.ONE || (repeatAll && next == null))) {
+            // Starting a completed MediaPlayer replays it from the beginning.
+            requestPlayback()
+            publishPlayback()
+        } else if (next != null) {
+            openTrack(next, 1)
+        } else {
+            finishSession()
+        }
+    }
+
+    private fun toggleShuffle() {
+        if (order.currentId == null) return
+        order.setShuffle(!order.shuffled)
+        settings.edit().putBoolean("shuffle", order.shuffled).apply()
+        publishPlayback()
+    }
+
+    private fun cycleRepeat() {
+        repeatMode = when (repeatMode) {
+            AudioRepeatMode.OFF -> AudioRepeatMode.ALL
+            AudioRepeatMode.ALL -> AudioRepeatMode.ONE
+            AudioRepeatMode.ONE -> AudioRepeatMode.OFF
+        }
+        settings.edit().putString("repeat", repeatMode.name).apply()
+        publishPlayback()
+    }
+
+    private fun updatePlaylist(update: PlaylistUpdate) {
+        if (playlistId != update.playlistId) return
+        val active = tracks[order.currentId] ?: return
+        val replacement = update.tracks.associateBy(Track::id)
+        order.replace(replacement.keys.toList())
+        tracks = if (active.id in replacement) replacement else replacement + (active.id to active)
+        publishPlayback()
     }
 
     private fun setPlaying(play: Boolean) {
@@ -282,8 +400,12 @@ class PlaybackService : Service() {
     private fun isPlaying(): Boolean = prepared && player?.isPlaying == true
 
     private fun updateState(): AudioPlaybackState? {
-        val track = tracks.getOrNull(index) ?: return null
+        val track = tracks[order.currentId] ?: return null
         val source = player ?: return null
+        val upcoming = order.following(1, repeatAll).map { id ->
+            val queued = tracks.getValue(id)
+            PlaybackQueueItem(queued.id, queued.title)
+        }.toList()
         return AudioPlaybackState(
             jobId = track.id,
             title = track.title,
@@ -291,8 +413,12 @@ class PlaybackService : Service() {
             positionMs = if (prepared) source.currentPosition.toLong() else 0,
             durationMs = if (prepared) source.duration.toLong().coerceAtLeast(0) else 0,
             preparing = !prepared,
-            hasNext = index < tracks.lastIndex,
-            hasPrevious = index > 0
+            hasNext = upcoming.isNotEmpty(),
+            hasPrevious = order.following(-1, repeatAll).any(),
+            playlistId = playlistId,
+            shuffle = order.shuffled,
+            repeatMode = repeatMode,
+            upNext = upcoming
         ).also { state = it }
     }
 
@@ -380,8 +506,10 @@ class PlaybackService : Service() {
         wantsPlayback = false
         clearPlayer()
         abandonFocus()
-        tracks = emptyList()
-        index = -1
+        tracks = emptyMap()
+        order.clear()
+        playlistId = null
+        pendingUpdate.set(null)
         state = null
     }
 
