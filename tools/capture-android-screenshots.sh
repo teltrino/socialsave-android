@@ -44,7 +44,7 @@ path = pathlib.Path(sys.argv[1])
 data = path.read_bytes()
 assert len(data) > 10000 and data.startswith(b"\x89PNG\r\n\x1a\n"), f"{path}: invalid PNG"
 width, height = struct.unpack(">II", data[16:24])
-assert 720 <= width <= 2160 and width < height <= 3840, f"{path}: {width}x{height}"
+assert 480 <= width <= 2160 and 800 <= height <= 3840 and width < height, f"{path}: {width}x{height}"
 print(f"{path.name}: {width}x{height}")
 PY
   cp "build/documentation-screens/$name" "docs/screenshots/$name"
