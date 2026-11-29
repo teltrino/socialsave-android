@@ -70,6 +70,7 @@ jobs:
           path: |
             build/screenshot-diagnostics/
             build/documentation-screens/*.log
+            build/documentation-screens/*.png
             app/build/reports/androidTests/
           if-no-files-found: ignore
           retention-days: 7
