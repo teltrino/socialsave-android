@@ -69,6 +69,7 @@ jobs:
           name: tellawy-screenshot-diagnostics
           path: |
             build/screenshot-diagnostics/
+            build/documentation-screens/*.log
             app/build/reports/androidTests/
           if-no-files-found: ignore
           retention-days: 7

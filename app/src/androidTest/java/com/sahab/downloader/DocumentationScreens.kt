@@ -11,8 +11,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import org.json.JSONObject
 import java.io.File
 
@@ -45,7 +50,7 @@ class DocumentationScreens : Instrumentation() {
             })
             try {
                 waitFor("video preview") { findNode { it.text?.startsWith("Big Buck Bunny") == true } }
-                runOnMainSync { activity.window.insetsController?.hide(WindowInsets.Type.ime()) }
+                dismissKeyboard(activity)
                 waitFor("navigation after dismissing the keyboard") {
                     findNode { it.contentDescription?.toString() == "Queue" }
                 }
@@ -80,6 +85,27 @@ class DocumentationScreens : Instrumentation() {
             result.putString("stream", "\nDocumentation capture failed:\n${error.stackTraceToString()}\n")
             finish(Activity.RESULT_CANCELED, result)
         }
+    }
+
+    private fun dismissKeyboard(activity: Activity) {
+        fun preventSoftInput(view: View) {
+            when (view) {
+                is EditText -> view.showSoftInputOnFocus = false
+                is ViewGroup -> repeat(view.childCount) { preventSoftInput(view.getChildAt(it)) }
+            }
+        }
+        runOnMainSync {
+            val window = activity.window
+            val root = activity.findViewById<ViewGroup>(android.R.id.content)
+            activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            preventSoftInput(root)
+            root.isFocusableInTouchMode = true
+            root.requestFocus()
+            activity.getSystemService(InputMethodManager::class.java)
+                .hideSoftInputFromWindow(root.windowToken, 0)
+            window.insetsController?.hide(WindowInsets.Type.ime())
+        }
+        SystemClock.sleep(750)
     }
 
     private fun seed(store: DownloadStore) {
