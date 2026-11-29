@@ -1,0 +1,6 @@
+<resources>
+    <color name="tellawy_background">#F7F3EB</color>
+    <color name="tellawy_accent">#AD3926</color>
+    <color name="tellawy_launcher_background">#8C2E21</color>
+    <color name="tellawy_launcher_ink">#FFF4E0</color>
+</resources>

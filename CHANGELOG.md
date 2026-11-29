@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.0.0
+
+- Refined the light interface and rebuilt the launcher icon as a high-contrast drawing.
+- Added searchable offline media, custom playlists, direct drag reordering, and removal from linked playlists.
+- Added contextual queue actions and a full audio player with Shuffle, Repeat, and Up Next.
+- Added a shortcut for setting up a YouTube playlist from the Download screen.
+
+## 0.6.2
+
+- Unified the app and player palettes, with a light, high-contrast launcher icon.
+- Added persistent removal from linked playlists and direct drag handles for reordering.
+
+## 0.6.1
+
+- Restored the dark palette and simplified the Tellawy launcher mark.
+- Added a direct YouTube playlist setup action below Download.
+
+## 0.6.0
+
+- Redesigned the download, queue, playlists, library, and audio player screens with a new Tellawy identity and adaptive launcher icon.
+- Added contextual actions to media and queue rows, including Retry and Remove for failed or canceled downloads.
+- Added queue status filters and bulk clearing of finished queue entries.
+- Added search in the offline library.
+
+## 0.5.0
+
+- Create offline audio or video playlists from downloads already on the device.
+- Reorder playlists and preserve that order when syncing new items from YouTube.
+- Add Shuffle, Repeat, and a selectable Up Next list to the audio player.
+- Keep the current audio track and position when editing its playing playlist.
+
 ## 0.4.0
 
 - Redesigned the app around Download, Playlists, Queue, and Library.

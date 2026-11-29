@@ -54,3 +54,7 @@ See [third-party notices](../THIRD_PARTY_NOTICES.md) for the dependency/source m
 ## Checks
 
 GitHub Actions runs the same unit tests, lint, and debug build on Ubuntu with JDK 17. It needs no release key. Physical-device checks remain necessary for native execution, conversion, storage, notifications, and manufacturer background restrictions.
+
+## README screenshots
+
+Run the [Android screenshot workflow](https://github.com/teltrino/socialsave-android/actions/workflows/android-screenshots.yml) to refresh the gallery. It installs a debug build on a fresh Android 12 emulator, opens the actual screens with demo media, and uploads five full-resolution PNGs as `tellawy-screenshots`.

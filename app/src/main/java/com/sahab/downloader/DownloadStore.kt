@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import android.provider.MediaStore
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 enum class MediaKind { VIDEO, AUDIO }
@@ -42,6 +43,7 @@ data class SavedPlaylist(
     val audioQuality: String,
     val syncing: Boolean,
     val message: String,
+    val isLocal: Boolean = false,
 )
 
 private val legacyVideoId = Regex("\\[([a-zA-Z0-9_-]{11})](?: *\\(\\d+\\))?\\.[^.]+$")
@@ -60,7 +62,7 @@ internal fun downloadMime(filename: String): String? = when (filename.substringA
 }
 
 class DownloadStore private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "offline-library.db", null, 1) {
+    SQLiteOpenHelper(app, "offline-library.db", null, 4) {
     private val generation = AtomicLong()
     val revision: Long get() = generation.get()
     private val legacyLock = Any()
@@ -69,6 +71,7 @@ class DownloadStore private constructor(private val app: Context) :
     init { setWriteAheadLoggingEnabled(true) }
 
     companion object {
+        private const val DISMISSIBLE_QUEUE_JOBS = "queue_hidden = 0 AND state IN ('FAILED', 'CANCELED')"
         private var instance: DownloadStore? = null
 
         @Synchronized
@@ -98,7 +101,8 @@ class DownloadStore private constructor(private val app: Context) :
                 uri TEXT UNIQUE,
                 mime TEXT,
                 error_details TEXT,
-                queued_at INTEGER NOT NULL DEFAULT 0
+                queued_at INTEGER NOT NULL DEFAULT 0,
+                queue_hidden INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX jobs_media_key ON jobs(media_key, kind, state)")
@@ -114,6 +118,8 @@ class DownloadStore private constructor(private val app: Context) :
                 audio_quality TEXT NOT NULL,
                 sync_state TEXT NOT NULL DEFAULT 'IDLE',
                 message TEXT NOT NULL DEFAULT 'Ready to sync',
+                is_local INTEGER NOT NULL DEFAULT 0,
+                custom_order INTEGER NOT NULL DEFAULT 0,
                 UNIQUE (url, kind, height, audio_quality)
             )
         """.trimIndent())
@@ -125,22 +131,42 @@ class DownloadStore private constructor(private val app: Context) :
                 PRIMARY KEY (playlist_id, job_id)
             )
         """.trimIndent())
+        createPlaylistExclusions(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Missing offline library migration from $oldVersion to $newVersion")
+        check(oldVersion in 1..3 && newVersion == 4) {
+            "Missing offline library migration from $oldVersion to $newVersion"
+        }
+        if (oldVersion == 1) {
+            db.execSQL("ALTER TABLE playlists ADD COLUMN is_local INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE playlists ADD COLUMN custom_order INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion <= 2) db.execSQL("ALTER TABLE jobs ADD COLUMN queue_hidden INTEGER NOT NULL DEFAULT 0")
+        createPlaylistExclusions(db)
     }
+
+    private fun createPlaylistExclusions(db: SQLiteDatabase) = db.execSQL("""
+        CREATE TABLE playlist_exclusions (
+            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            media_key TEXT NOT NULL,
+            PRIMARY KEY (playlist_id, media_key)
+        )
+    """.trimIndent())
 
     fun jobs(): List<DownloadJob> = readJobs("SELECT * FROM jobs ORDER BY id DESC")
 
+    internal fun savedAudioUri(id: Long): String? = readableDatabase.rawQuery(
+        "SELECT uri FROM jobs WHERE id = ? AND kind = 'AUDIO' AND state = 'COMPLETE'",
+        arrayOf(id.toString()),
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
+
     fun queueJobs(): List<DownloadJob> = readJobs("""
-        SELECT * FROM jobs WHERE state != 'COMPLETE'
+        SELECT * FROM jobs WHERE state != 'COMPLETE' AND queue_hidden = 0
         ORDER BY CASE state WHEN 'RUNNING' THEN 0 WHEN 'QUEUED' THEN 1 ELSE 2 END,
                  CASE WHEN state = 'QUEUED' THEN queued_at END,
                  CASE WHEN state = 'QUEUED' THEN id ELSE -id END
     """.trimIndent())
-
-    internal fun playableAudioJobs(): List<DownloadJob> = readJobs("SELECT * FROM jobs WHERE kind = 'AUDIO' AND state = 'COMPLETE'")
 
     fun playlists(): List<SavedPlaylist> = readableDatabase.rawQuery("SELECT * FROM playlists ORDER BY id DESC", null)
         .use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.playlist()) } }
@@ -151,7 +177,7 @@ class DownloadStore private constructor(private val app: Context) :
     )
 
     fun hasPending(): Boolean = readableDatabase.rawQuery(
-        "SELECT id FROM jobs WHERE state IN ('QUEUED', 'RUNNING') UNION ALL SELECT id FROM playlists WHERE sync_state != 'IDLE' LIMIT 1",
+        "SELECT id FROM jobs WHERE state IN ('QUEUED', 'RUNNING') UNION ALL SELECT id FROM playlists WHERE is_local = 0 AND sync_state != 'IDLE' LIMIT 1",
         null,
     ).use { it.moveToFirst() }
 
@@ -164,7 +190,7 @@ class DownloadStore private constructor(private val app: Context) :
         val playlistHeight = if (kind == MediaKind.AUDIO) 0 else height
         val playlistAudioQuality = if (kind == MediaKind.VIDEO) "0" else audioQuality
         return transaction { db ->
-            val existing = db.rawQuery("SELECT id FROM playlists WHERE url = ? AND kind = ? AND height = ? AND audio_quality = ?",
+            val existing = db.rawQuery("SELECT id FROM playlists WHERE is_local = 0 AND url = ? AND kind = ? AND height = ? AND audio_quality = ?",
                 arrayOf(url, kind.name, playlistHeight.toString(), playlistAudioQuality)).use { if (it.moveToFirst()) it.getLong(0) else null }
             if (existing != null) {
                 if (title.isNotBlank()) db.update("playlists", ContentValues().apply {
@@ -183,6 +209,122 @@ class DownloadStore private constructor(private val app: Context) :
         }
     }
 
+    fun createLocalPlaylist(title: String, kind: MediaKind): Long {
+        val name = title.trim()
+        require(name.isNotEmpty()) { "Enter a playlist name" }
+        return transaction { db ->
+            db.insertOrThrow("playlists", null, ContentValues().apply {
+                put("url", "local:${UUID.randomUUID()}")
+                put("title", name)
+                put("custom_title", 1)
+                put("kind", kind.name)
+                put("height", 0)
+                put("audio_quality", "0")
+                put("message", "")
+                put("is_local", 1)
+            })
+        }
+    }
+
+    fun addPlaylistJobs(playlistId: Long, jobIds: List<Long>): Int {
+        if (jobIds.isEmpty()) return 0
+        return transaction { db ->
+            val listId = arrayOf(playlistId.toString())
+            val kind = db.rawQuery("SELECT kind FROM playlists WHERE id = ? AND is_local = 1", listId)
+                .use { if (it.moveToFirst()) it.getString(0) else null } ?: return@transaction 0
+            var nextPosition = db.rawQuery(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_jobs WHERE playlist_id = ?", listId,
+            ).use { it.moveToFirst(); it.getLong(0) }
+            var added = 0
+            db.compileStatement("""
+                INSERT OR IGNORE INTO playlist_jobs (playlist_id, job_id, position)
+                SELECT ?, id, ? FROM jobs WHERE id = ? AND kind = ? AND state = 'COMPLETE' AND uri IS NOT NULL
+            """.trimIndent()).use { append ->
+                append.bindLong(1, playlistId)
+                append.bindString(4, kind)
+                for (jobId in jobIds.distinct()) {
+                    append.bindLong(2, nextPosition)
+                    append.bindLong(3, jobId)
+                    if (append.executeInsert() != -1L) {
+                        nextPosition++
+                        added++
+                    }
+                }
+            }
+            added
+        }
+    }
+
+    fun removePlaylistJob(playlistId: Long, jobId: Long): Boolean = transaction { db ->
+        val listId = playlistId.toString()
+        val isLocal = db.rawQuery("SELECT is_local FROM playlists WHERE id = ?", arrayOf(listId))
+            .use { if (it.moveToFirst()) it.getInt(0) != 0 else null } ?: return@transaction false
+        if (isLocal) {
+            return@transaction db.delete("playlist_jobs", "playlist_id = ? AND job_id = ?", arrayOf(listId, jobId.toString())) > 0
+        }
+        val key = db.rawQuery("SELECT media_key FROM jobs WHERE id = ?", arrayOf(jobId.toString()))
+            .use { if (it.moveToFirst()) it.getString(0) else null } ?: return@transaction false
+        // A sync may replace the download job ID while the playlist menu is open.
+        val removed = db.delete(
+            "playlist_jobs", "playlist_id = ? AND job_id IN (SELECT id FROM jobs WHERE media_key = ?)",
+            arrayOf(listId, key),
+        )
+        if (removed > 0) db.execSQL(
+            "INSERT OR IGNORE INTO playlist_exclusions (playlist_id, media_key) VALUES (?, ?)",
+            arrayOf(playlistId, key),
+        )
+        removed > 0
+    }
+
+    fun reorderPlaylist(playlistId: Long, orderedJobIds: List<Long>): Boolean = transaction { db ->
+        val listId = arrayOf(playlistId.toString())
+        val isLocal = db.rawQuery("SELECT is_local FROM playlists WHERE id = ?", listId)
+            .use { if (it.moveToFirst()) it.getInt(0) != 0 else null } ?: return@transaction false
+        val currentOrder = db.rawQuery(
+            "SELECT job_id FROM playlist_jobs WHERE playlist_id = ? ORDER BY position", listId,
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) } }
+        // A sync or an edit on another screen can add or remove items while the order editor is open.
+        val existing = currentOrder.toSet()
+        val replacements = if (isLocal) emptyMap() else linkedJobReplacements(
+            db, playlistId, orderedJobIds.filterNot(existing::contains).distinct(),
+        )
+        val requested = orderedJobIds.mapNotNull { if (it in existing) it else replacements[it] }
+        val order = (requested + currentOrder).distinct()
+        if (order != currentOrder) replacePlaylistJobs(db, playlistId, order)
+        if (requested.isNotEmpty()) {
+            db.update("playlists", ContentValues().apply { put("custom_order", 1) }, "id = ?", listId)
+        }
+        true
+    }
+
+    private fun linkedJobReplacements(db: SQLiteDatabase, playlistId: Long, staleIds: List<Long>): Map<Long, Long> = buildMap {
+        for (ids in staleIds.chunked(400)) {
+            val placeholders = List(ids.size) { "?" }.joinToString()
+            db.rawQuery("""
+                SELECT previous_job.id, current_job.id
+                FROM jobs AS previous_job
+                JOIN jobs AS current_job
+                    ON current_job.media_key = previous_job.media_key AND current_job.kind = previous_job.kind
+                JOIN playlist_jobs AS membership ON membership.job_id = current_job.id AND membership.playlist_id = ?
+                WHERE previous_job.id IN ($placeholders)
+                ORDER BY membership.position
+            """.trimIndent(), arrayOf(playlistId.toString(), *ids.map(Long::toString).toTypedArray())).use { cursor ->
+                while (cursor.moveToNext()) putIfAbsent(cursor.getLong(0), cursor.getLong(1))
+            }
+        }
+    }
+
+    fun renamePlaylist(playlistId: Long, title: String): Boolean {
+        val name = title.trim()
+        if (name.isEmpty()) return false
+        val updated = writableDatabase.update("playlists", ContentValues().apply {
+            put("title", name)
+            put("custom_title", 1)
+        }, "id = ?", arrayOf(playlistId.toString())) > 0
+        if (updated) generation.incrementAndGet()
+        return updated
+    }
+
     fun requestSync(id: Long) = updatePlaylist(id, "WAITING", "Waiting to sync", "IDLE")
 
     fun removePlaylist(id: Long): Boolean {
@@ -193,10 +335,24 @@ class DownloadStore private constructor(private val app: Context) :
 
     fun retry(id: Long) = updateJob(id, "state IN ('FAILED', 'CANCELED')", queuedValues("Waiting to download"))
 
+    fun dismissQueueJob(id: Long): Boolean = hideFinishedQueueJobs(id) > 0
+
+    fun clearFinishedQueue(): Int = hideFinishedQueueJobs(null)
+
+    private fun hideFinishedQueueJobs(id: Long?): Int {
+        val filter = if (id == null) DISMISSIBLE_QUEUE_JOBS else "id = ? AND $DISMISSIBLE_QUEUE_JOBS"
+        val args = id?.let { arrayOf(it.toString()) }
+        val dismissed = writableDatabase.update("jobs", ContentValues(1).apply {
+            put("queue_hidden", 1)
+        }, filter, args)
+        if (dismissed > 0) generation.incrementAndGet()
+        return dismissed
+    }
+
     fun cancelQueued(id: Long) = updateJob(id, "state = 'QUEUED'", resultValues(DownloadState.CANCELED, "Canceled"))
 
     internal fun takeSync(): SavedPlaylist? = transaction { db ->
-        val playlist = db.rawQuery("SELECT * FROM playlists WHERE sync_state = 'WAITING' ORDER BY id LIMIT 1", null)
+        val playlist = db.rawQuery("SELECT * FROM playlists WHERE is_local = 0 AND sync_state = 'WAITING' ORDER BY id LIMIT 1", null)
             .use { if (it.moveToFirst()) it.playlist() else null }
         if (playlist != null) db.update("playlists", ContentValues().apply {
             put("sync_state", "RUNNING")
@@ -214,50 +370,53 @@ class DownloadStore private constructor(private val app: Context) :
             .distinctBy { mediaKey(it.url) }
         val availableFiles = matchingCompleteUris(playlist.kind, requests.map { mediaKey(it.url) }.toSet())
         return transaction { db ->
+            val id = arrayOf(playlist.id.toString())
+            val customOrder = db.rawQuery(
+                "SELECT custom_order FROM playlists WHERE id = ? AND is_local = 0 AND sync_state = 'RUNNING'", id,
+            ).use { if (it.moveToFirst()) it.getInt(0) != 0 else null }
+                ?: return@transaction "Playlist sync was interrupted"
+            val excluded = db.rawQuery("SELECT media_key FROM playlist_exclusions WHERE playlist_id = ?", id)
+                .use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
             var queued = 0
             var saved = 0
             var waiting = 0
             val previous = playlistJobs(playlist.id)
-            val ordered = linkedSetOf<Long>()
-            val requestedKeys = requests.mapTo(mutableSetOf()) { mediaKey(it.url) }
+            val refreshed = linkedMapOf<String, Long>()
             for (request in requests) {
+                val key = mediaKey(request.url)
+                if (key in excluded) continue
                 val jobs = matching(db, request)
                 val downloaded = jobs.firstOrNull { it.state == DownloadState.COMPLETE && it.uri in availableFiles }
                 val pending = jobs.firstOrNull { it.state in inFlightStates && it.matchesQuality(request) }
                 when {
-                    downloaded != null -> { ordered += downloaded.id; saved++ }
-                    pending != null -> { ordered += pending.id; waiting++ }
+                    downloaded != null -> { refreshed[key] = downloaded.id; saved++ }
+                    pending != null -> { refreshed[key] = pending.id; waiting++ }
                     else -> {
                         val failed = jobs.firstOrNull {
                             it.matchesQuality(request) && (it.state in retryableStates ||
                                 (it.state == DownloadState.COMPLETE && it.uri !in availableFiles))
                         }
-                        val id = if (failed == null) db.insertOrThrow("jobs", null, request.values()) else {
+                        val jobId = if (failed == null) db.insertOrThrow("jobs", null, request.values()) else {
                             db.update("jobs", queuedValues("Waiting to download"), "id = ?", arrayOf(failed.id.toString()))
                             failed.id
                         }
-                        ordered += id
+                        refreshed[key] = jobId
                         queued++
                     }
                 }
             }
-            previous.filter { it.state == DownloadState.COMPLETE && mediaKey(it.request.url) !in requestedKeys }
-                .forEach { ordered += it.id }
-            db.delete("playlist_jobs", "playlist_id = ?", arrayOf(playlist.id.toString()))
-            ordered.forEachIndexed { position, jobId ->
-                db.insertOrThrow("playlist_jobs", null, ContentValues().apply {
-                    put("playlist_id", playlist.id)
-                    put("job_id", jobId)
-                    put("position", position)
-                })
+            for (job in previous) {
+                val key = mediaKey(job.request.url)
+                if (job.state == DownloadState.COMPLETE && key !in excluded) refreshed.putIfAbsent(key, job.id)
             }
+            val previousKeys = if (customOrder) previous.map { mediaKey(it.request.url) } else emptyList()
+            replacePlaylistJobs(db, playlist.id, mergeSyncedPlaylistOrder(previousKeys, refreshed))
             val message = buildList {
                 if (queued > 0) add("$queued added to queue")
                 if (saved > 0) add("$saved already offline")
                 if (waiting > 0) add("$waiting already in queue")
                 if (snapshot.unavailable > 0) add("${snapshot.unavailable} unavailable")
             }.joinToString(" · ").ifBlank { "No downloadable items found" }
-            val id = arrayOf(playlist.id.toString())
             if (snapshot.title.isNotBlank()) db.update("playlists", ContentValues().apply {
                 put("title", snapshot.title)
             }, "id = ? AND custom_title = 0", id)
@@ -266,6 +425,17 @@ class DownloadStore private constructor(private val app: Context) :
                 put("message", message)
             }, "id = ?", id)
             message
+        }
+    }
+
+    private fun replacePlaylistJobs(db: SQLiteDatabase, playlistId: Long, jobIds: List<Long>) {
+        db.delete("playlist_jobs", "playlist_id = ?", arrayOf(playlistId.toString()))
+        jobIds.forEachIndexed { position, jobId ->
+            db.insertOrThrow("playlist_jobs", null, ContentValues().apply {
+                put("playlist_id", playlistId)
+                put("job_id", jobId)
+                put("position", position)
+            })
         }
     }
 
@@ -315,7 +485,7 @@ class DownloadStore private constructor(private val app: Context) :
         if (writableDatabase.update("playlists", ContentValues().apply {
             put("sync_state", "WAITING")
             put("message", "Sync interrupted. Resume the queue to continue.")
-        }, "sync_state = 'RUNNING'", null) > 0) generation.incrementAndGet()
+        }, "is_local = 0 AND sync_state = 'RUNNING'", null) > 0) generation.incrementAndGet()
     }
 
     internal fun importLegacy() = synchronized(legacyLock) {
@@ -395,7 +565,7 @@ class DownloadStore private constructor(private val app: Context) :
         val updated = writableDatabase.update("playlists", ContentValues().apply {
             put("sync_state", state)
             put("message", message)
-        }, "id = ? AND sync_state = ?", arrayOf(id.toString(), current)) > 0
+        }, "id = ? AND is_local = 0 AND sync_state = ?", arrayOf(id.toString(), current)) > 0
         if (updated) generation.incrementAndGet()
         return updated
     }
@@ -430,11 +600,14 @@ class DownloadStore private constructor(private val app: Context) :
         string("uri"), string("mime"), string("error_details"),
     )
 
-    private fun Cursor.playlist() = SavedPlaylist(
-        getLong(getColumnIndexOrThrow("id")), string("url").orEmpty(), string("title").orEmpty(),
-        MediaKind.valueOf(string("kind").orEmpty()), int("height"), string("audio_quality").orEmpty(),
-        string("sync_state") != "IDLE", string("message").orEmpty(),
-    )
+    private fun Cursor.playlist(): SavedPlaylist {
+        val local = int("is_local") != 0
+        return SavedPlaylist(
+            getLong(getColumnIndexOrThrow("id")), if (local) "" else string("url").orEmpty(), string("title").orEmpty(),
+            MediaKind.valueOf(string("kind").orEmpty()), int("height"), string("audio_quality").orEmpty(),
+            string("sync_state") != "IDLE", string("message").orEmpty(), local,
+        )
+    }
 
     private fun Cursor.string(column: String): String? = getString(getColumnIndexOrThrow(column))
     private fun Cursor.int(column: String): Int = getInt(getColumnIndexOrThrow(column))
@@ -447,6 +620,7 @@ class DownloadStore private constructor(private val app: Context) :
 
     private fun queuedValues(message: String) = resultValues(DownloadState.QUEUED, message).apply {
         put("queued_at", System.currentTimeMillis())
+        put("queue_hidden", 0)
     }
 
     private fun resultValues(state: DownloadState, message: String, progress: Int = -1) = ContentValues().apply {
@@ -457,6 +631,11 @@ class DownloadStore private constructor(private val app: Context) :
         putNull("mime")
         putNull("error_details")
     }
+}
+
+internal fun mergeSyncedPlaylistOrder(previousKeys: List<String>, refreshed: Map<String, Long>): List<Long> {
+    val remaining = refreshed.toMutableMap()
+    return previousKeys.mapNotNull(remaining::remove) + remaining.values
 }
 
 private val inFlightStates = setOf(DownloadState.QUEUED, DownloadState.RUNNING)

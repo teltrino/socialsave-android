@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <application android:theme="@style/AppTheme" android:label="Tellawy downloader" android:icon="@drawable/ic_sahab" android:supportsRtl="false" android:allowBackup="false" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
+    <application android:theme="@style/AppTheme" android:label="Tellawy downloader" android:icon="@mipmap/ic_tellawy_release" android:roundIcon="@mipmap/ic_tellawy_release" android:supportsRtl="false" android:allowBackup="false" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

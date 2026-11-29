@@ -1,0 +1,3 @@
+<resources>
+    <string name="tellawy_mark_path" translatable="false">M24,25 H72 Q75,25 75,28 V36 Q75,39 72,39 H55 V57 H62 Q65,57 63,60 L50,73 Q48,75 46,73 L33,60 Q31,57 34,57 H41 V39 H24 Q21,39 21,36 V28 Q21,25 24,25 Z</string>
+</resources>

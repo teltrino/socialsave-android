@@ -41,9 +41,9 @@ flowchart TD
 | `LinkPreview` / `YouTubeLink` | Lightweight YouTube metadata, canonical IDs, a bounded 24-hour local cache, and extractor fallback. |
 | `PlaylistExtractor` | Canonical YouTube playlist URLs and ordered, metadata-only retrieval with yt-dlp. |
 | `Engine` | Native runtime initialization, requests, disk caching, serialized extraction/installation, and checksum-verified updates. |
-| `DownloadStore` | SQLite jobs, saved playlists, membership and shared media references, plus recovery of interrupted state. |
+| `DownloadStore` | SQLite jobs, local and linked playlists, ordered membership, shared media references, and recovery of interrupted state. |
 | `DownloadService` | Sequential foreground sync and download operations, cancellation, notifications, retry, FFmpeg processing, and MediaStore publishing. |
-| `PlaybackService` | Offline audio playback from MediaStore, with a platform MediaSession for system controls. |
+| `PlaybackService` | Offline audio playback from MediaStore, with a selectable playback queue, Shuffle, Repeat, and a platform MediaSession for system controls. |
 | `DownloadSettings` / `NetworkFailure` | Format selectors and network failure classification. |
 
 Previewing a YouTube link does not require full format extraction. Update network requests do not hold the extraction lock; installation waits for an active extraction, then atomically replaces the verified engine file. Media is staged privately, copied to a pending MediaStore item, and made visible only on success.
@@ -51,5 +51,7 @@ Previewing a YouTube link does not require full format extraction. Update networ
 Transient failures can trigger one fresh extraction using IPv4. Resolution is a maximum, and available source formats determine actual quality. Increasing MP3 bitrate cannot restore quality absent from the source.
 
 The queue persists across process exits. The user can resume it from the app when Android stops foreground work. Playlist sync matches saved media by source and format and keeps local files when an entry disappears from the source.
+
+Local playlists reference completed downloads. Membership and order edits apply to the playlist without making copies of the files. A linked playlist uses source order until the user saves a custom order. Later syncs update membership and append newly discovered items.
 
 The historical package ID `com.sahab.downloader` is retained so existing installations can receive signed updates.

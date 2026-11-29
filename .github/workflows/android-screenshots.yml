@@ -1,0 +1,70 @@
+name: Capture Android screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install SDK 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Enable emulator acceleration
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Build screenshot test APKs
+        run: bash ./gradlew --no-daemon -PtargetAbi=x86_64 assembleDebug assembleDebugAndroidTest
+      - name: Capture the running Android app
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          target: default
+          arch: x86_64
+          emulator-boot-timeout: 480
+          disable-animations: true
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-front none -camera-back none
+          script: |
+            mkdir -p build/screenshot-diagnostics
+            bash tools/capture-android-screenshots.sh || { result=$?; adb logcat -d -v threadtime > build/screenshot-diagnostics/logcat.txt || true; exit "$result"; }
+      - name: Upload real Android captures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tellawy-screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload emulator diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tellawy-screenshot-diagnostics
+          path: |
+            build/screenshot-diagnostics/
+            build/documentation-screens/*.log
+            build/documentation-screens/*.png
+            app/build/reports/androidTests/
+          if-no-files-found: ignore
+          retention-days: 7
