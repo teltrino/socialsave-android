@@ -65,9 +65,12 @@ class DocumentationScreens : Instrumentation() {
                 capture("03-playlists.png")
 
                 click("Library") { it.contentDescription?.toString() == "Library" }
-                waitFor("library entries") { findNode { it.text?.toString() == FEATURED_TRACK } }
+                waitFor("library entries") { findNode { it.text?.toString() == "Motion study" } }
                 capture("04-library.png")
 
+                if (!findNode { it.text?.toString() == FEATURED_TRACK }) {
+                    click("Audio filter") { it.text?.toString() == "Audio" }
+                }
                 click(FEATURED_TRACK) { it.text?.toString() == FEATURED_TRACK }
                 waitFor("playing demo track") { PlaybackService.state?.playing == true }
                 click("mini-player") { it.contentDescription?.endsWith("open player", ignoreCase = true) == true }

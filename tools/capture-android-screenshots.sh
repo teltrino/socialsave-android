@@ -17,8 +17,10 @@ if adb shell pm path "$package" | grep -q '^package:'; then
   exit 1
 fi
 
-adb shell wm size reset
+adb shell wm size 1080x2400
 adb shell wm density 240
+adb shell wm size
+adb shell wm density
 adb shell settings put system font_scale 1.0
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
@@ -29,6 +31,9 @@ mkdir -p build/documentation-screens docs/screenshots
 log=build/documentation-screens/instrumentation.log
 if ! adb shell am instrument -w -r -e captureScreenshots 1 "$runner" | tee "$log" ||
    ! grep -Fq 'TELLAWY CAPTURE COMPLETE' "$log"; then
+  for name in 01-download.png 02-queue.png 03-playlists.png 04-library.png 05-now-playing.png; do
+    adb exec-out run-as "$package" cat "files/documentation-screens/$name" > "build/documentation-screens/$name" || true
+  done
   adb logcat -d -s AndroidRuntime ActivityTaskManager MediaPlayer > build/documentation-screens/android.log
   exit 1
 fi
