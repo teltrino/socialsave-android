@@ -89,6 +89,7 @@ class PlaybackService : Service() {
         fun next(context: Context) = command(context, NEXT)
         fun previous(context: Context) = command(context, PREVIOUS)
         fun stop(context: Context) = command(context, STOP)
+        fun pause(context: Context) = command(context, PAUSE)
         fun seek(context: Context, positionMs: Long) = command(context, SEEK, positionMs)
         fun skipTo(context: Context, jobId: Long) = command(context, SKIP_TO, jobId)
         fun toggleShuffle(context: Context) = command(context, TOGGLE_SHUFFLE)
@@ -135,6 +136,7 @@ class PlaybackService : Service() {
     private lateinit var audioManager: AudioManager
     private lateinit var focusRequest: AudioFocusRequest
     private val settings by lazy { getSharedPreferences(CHANNEL, MODE_PRIVATE) }
+    private val bookmarks by lazy { PlaybackBookmarks(this) }
     private val order = AudioPlaybackOrder()
     private var requestedFocus = false
     private var hasFocus = false
@@ -143,6 +145,9 @@ class PlaybackService : Service() {
     private var repeatMode = AudioRepeatMode.OFF
     private val repeatAll get() = repeatMode == AudioRepeatMode.ALL
     private var player: MediaPlayer? = null
+    private var playerJobId: Long? = null
+    private var playerCompleted = false
+    private var lastCheckpoint = 0L
     private var prepared = false
     private var wantsPlayback = false
     private var foreground = false
@@ -155,6 +160,7 @@ class PlaybackService : Service() {
             if (!prepared) return
             val playing = isPlaying()
             state = current.copy(playing = playing, positionMs = source.currentPosition.toLong())
+            if (playing && android.os.SystemClock.elapsedRealtime() - lastCheckpoint >= 5_000) rememberPosition()
             if (playing) handler.postDelayed(this, 750)
         }
     }
@@ -234,10 +240,10 @@ class PlaybackService : Service() {
         tracks = selection.tracks.associateBy(Track::id)
         order.start(tracks.keys.toList(), selection.startId, settings.getBoolean("shuffle", false))
         wantsPlayback = true
-        openTrack(requireNotNull(order.currentId), 1)
+        openTrack(requireNotNull(order.currentId), 1, resume = true)
     }
 
-    private fun openTrack(firstId: Long, direction: Int, attempted: MutableSet<Long> = mutableSetOf()) {
+    private fun openTrack(firstId: Long, direction: Int, attempted: MutableSet<Long> = mutableSetOf(), resume: Boolean = false) {
         clearPlayer()
         handler.removeCallbacks(stopIfIdle)
         var candidate: Long? = firstId
@@ -248,20 +254,38 @@ class PlaybackService : Service() {
             val track = tracks.getValue(id)
             val created = MediaPlayer()
             player = created
+            playerJobId = id
+            playerCompleted = false
+            lastCheckpoint = android.os.SystemClock.elapsedRealtime()
             try {
                 created.setAudioAttributes(attributes)
                 created.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
                 created.setOnPreparedListener { source ->
                     if (player === source) {
                         prepared = true
+                        if (resume && id == firstId) {
+                            val checkpoint = bookmarks.position(id)
+                            if (checkpoint in 1 until source.duration.toLong()) {
+                                source.seekTo(checkpoint, MediaPlayer.SEEK_CLOSEST)
+                            }
+                        }
                         if (wantsPlayback) requestPlayback()
                         publishPlayback()
                     }
                 }
                 created.setOnCompletionListener { source ->
-                    if (player === source) advanceAfterCompletion()
+                    if (player === source) {
+                        playerCompleted = true
+                        bookmarks.finish(id)
+                        advanceAfterCompletion()
+                    }
                 }
-                created.setOnSeekCompleteListener { source -> if (player === source) publishPlayback() }
+                created.setOnSeekCompleteListener { source ->
+                    if (player === source) {
+                        rememberPosition()
+                        publishPlayback()
+                    }
+                }
                 created.setOnErrorListener { source, _, _ ->
                     if (player === source) {
                         val follow = nextUntried(direction, attempted)
@@ -354,6 +378,7 @@ class PlaybackService : Service() {
             if (prepared) requestPlayback()
         } else {
             if (isPlaying()) player?.pause()
+            rememberPosition()
             abandonFocus()
         }
         publishPlayback()
@@ -366,6 +391,7 @@ class PlaybackService : Service() {
         }
         if (hasFocus) {
             player?.start()
+            playerCompleted = false
         } else if (!requestedFocus) {
             wantsPlayback = false
             Toast.makeText(this, "Audio is currently in use", Toast.LENGTH_SHORT).show()
@@ -493,9 +519,19 @@ class PlaybackService : Service() {
         hasFocus = false
     }
 
+    private fun rememberPosition() {
+        val id = playerJobId ?: return
+        val source = player ?: return
+        if (!prepared || playerCompleted) return
+        lastCheckpoint = android.os.SystemClock.elapsedRealtime()
+        bookmarks.save(id, source.currentPosition.toLong())
+    }
+
     private fun clearPlayer() {
+        rememberPosition()
         val source = player
         player = null
+        playerJobId = null
         prepared = false
         source?.release()
     }

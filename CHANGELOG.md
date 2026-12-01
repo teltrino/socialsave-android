@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Import audio and video through the Android file picker and organize the imported copies in playlists.
+- Resume audio and video playback, play videos inside Tellawy, and see which videos you finished.
+- Check how much space audio and video use, find the largest files, and delete individual files from the device.
+- Back up and restore playlist names, links, and track order, with an option to include the offline library.
+
 ## 1.0.0
 
 - Refined the light interface and rebuilt the launcher icon as a high-contrast drawing.

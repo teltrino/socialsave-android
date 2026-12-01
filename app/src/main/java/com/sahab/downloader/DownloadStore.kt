@@ -156,6 +156,32 @@ class DownloadStore private constructor(private val app: Context) :
 
     fun jobs(): List<DownloadJob> = readJobs("SELECT * FROM jobs ORDER BY id DESC")
 
+    internal fun savedJobs(): List<DownloadJob> = readJobs(
+        "SELECT * FROM jobs WHERE state = 'COMPLETE' AND uri IS NOT NULL ORDER BY id DESC",
+    )
+
+    internal fun savedJob(id: Long): DownloadJob? = readJobs(
+        "SELECT * FROM jobs WHERE id = ? AND state = 'COMPLETE' AND uri IS NOT NULL", arrayOf(id.toString()),
+    ).firstOrNull()
+
+    internal fun savedFile(request: MediaRequest, key: String = mediaKey(request.url), claimed: Set<Long> = emptySet()): DownloadJob? = readJobs(
+        "SELECT * FROM jobs WHERE media_key = ? AND kind = ? AND state = 'COMPLETE' AND uri IS NOT NULL ORDER BY id DESC",
+        arrayOf(key, request.kind.name),
+    ).firstOrNull { it.id !in claimed && it.matchesQuality(request) }
+
+    internal fun saveImported(request: MediaRequest, file: LibraryFile): Long = transaction { db ->
+        saveArchiveJob(db, request, mediaKey(request.url), file)
+    }
+
+    internal fun removeSavedFile(id: Long, uri: String): Boolean = transaction { db ->
+        val idArg = arrayOf(id.toString())
+        val matches = readJobs("SELECT * FROM jobs WHERE id = ? AND state = 'COMPLETE' AND uri = ?",
+            arrayOf(id.toString(), uri), db).isNotEmpty()
+        if (!matches) return@transaction false
+        db.delete("playlist_jobs", "job_id = ?", idArg)
+        db.delete("jobs", "id = ?", idArg) == 1
+    }
+
     internal fun savedAudioUri(id: Long): String? = readableDatabase.rawQuery(
         "SELECT uri FROM jobs WHERE id = ? AND kind = 'AUDIO' AND state = 'COMPLETE'",
         arrayOf(id.toString()),
@@ -182,8 +208,11 @@ class DownloadStore private constructor(private val app: Context) :
     ).use { it.moveToFirst() }
 
     fun enqueue(request: MediaRequest): Long = transaction { db ->
-        val inFlight = matching(db, request).firstOrNull { it.state in inFlightStates && it.matchesQuality(request) }
-        inFlight?.id ?: db.insertOrThrow("jobs", null, request.values())
+        val matches = matching(db, request).filter { it.matchesQuality(request) }
+        matches.firstOrNull { it.state in inFlightStates }?.id ?: matches.firstOrNull(::isMissingArchiveJob)?.let {
+            db.update("jobs", queuedValues("Waiting to download"), "id = ?", arrayOf(it.id.toString()))
+            it.id
+        } ?: db.insertOrThrow("jobs", null, request.values())
     }
 
     fun savePlaylist(url: String, title: String, kind: MediaKind, height: Int, audioQuality: String): Long {
@@ -438,6 +467,98 @@ class DownloadStore private constructor(private val app: Context) :
             })
         }
     }
+
+    internal fun playlistArchive(includeMedia: Boolean): ArchiveSnapshot = transaction { db ->
+        val tracks = linkedMapOf<Long, ArchiveTrack>()
+        fun add(job: DownloadJob): Long {
+            if (job.id in tracks) return job.id
+            val key = db.rawQuery("SELECT media_key FROM jobs WHERE id = ?", arrayOf(job.id.toString())).use {
+                check(it.moveToFirst()); it.getString(0)
+            }
+            tracks.putIfAbsent(job.id, ArchiveTrack(job.id, job.request, key, if (includeMedia) job.uri else null))
+            return job.id
+        }
+        val playlists = db.rawQuery("SELECT * FROM playlists ORDER BY id", null).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val playlist = cursor.playlist()
+                    val excluded = db.rawQuery("SELECT media_key FROM playlist_exclusions WHERE playlist_id = ?",
+                        arrayOf(playlist.id.toString())).use { rows ->
+                        buildList { while (rows.moveToNext()) add(rows.getString(0)) }
+                    }
+                    add(ArchivePlaylist(cursor.string("url").orEmpty(), playlist.title, playlist.kind, playlist.height,
+                        playlist.audioQuality, cursor.int("custom_title") != 0, cursor.int("custom_order") != 0,
+                        this@DownloadStore.playlistJobs(playlist.id).map { add(it) }, excluded))
+                }
+            }
+        }
+        if (includeMedia) savedJobs().forEach { add(it) }
+        ArchiveSnapshot(playlists, tracks.values.toList())
+    }
+
+    internal fun restoreArchive(snapshot: ArchiveSnapshot, files: Map<Long, LibraryFile>): Int = transaction { db ->
+        val used = mutableSetOf<Long>()
+        val remapped = snapshot.tracks.associate { track ->
+            val id = saveArchiveJob(db, track.request, track.key, files[track.id], used)
+            used.add(id)
+            track.id to id
+        }
+        var restored = 0
+        for (playlist in snapshot.playlists) {
+            val existing = db.rawQuery(
+                "SELECT id, sync_state FROM playlists WHERE url = ? AND kind = ? AND height = ? AND audio_quality = ?",
+                arrayOf(playlist.source, playlist.kind.name, playlist.height.toString(), playlist.quality),
+            ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null }
+            if (existing?.second == "RUNNING") continue
+            val id = existing?.first ?: db.insertOrThrow("playlists", null, ContentValues().apply {
+                put("url", playlist.source)
+                put("title", playlist.title)
+                put("kind", playlist.kind.name)
+                put("height", playlist.height)
+                put("audio_quality", playlist.quality)
+                put("custom_title", if (playlist.customTitle) 1 else 0)
+                put("is_local", if (playlist.source.startsWith("local:")) 1 else 0)
+                if (playlist.source.startsWith("local:")) put("message", "")
+            })
+            playlist.excluded.forEach { key -> db.execSQL(
+                "INSERT OR IGNORE INTO playlist_exclusions (playlist_id, media_key) VALUES (?, ?)", arrayOf<Any>(id, key),
+            ) }
+            val order = (playlist.members.map(remapped::getValue) + playlistJobs(id).map(DownloadJob::id)).distinct()
+            replacePlaylistJobs(db, id, order)
+            db.execSQL("""DELETE FROM playlist_jobs WHERE playlist_id = ? AND job_id IN (
+                SELECT jobs.id FROM jobs JOIN playlist_exclusions ON jobs.media_key = playlist_exclusions.media_key
+                WHERE playlist_exclusions.playlist_id = ?
+            )""".trimIndent(), arrayOf(id, id))
+            if (playlist.customOrder) db.execSQL("UPDATE playlists SET custom_order = 1 WHERE id = ?", arrayOf(id))
+            restored++
+        }
+        restored
+    }
+
+    private fun saveArchiveJob(
+        db: SQLiteDatabase, request: MediaRequest, key: String, file: LibraryFile?, claimed: Set<Long> = emptySet(),
+    ): Long {
+        val existing = readJobs("SELECT * FROM jobs WHERE media_key = ? AND kind = ? ORDER BY id DESC",
+            arrayOf(key, request.kind.name), db).filter { it.id !in claimed && it.matchesQuality(request) }
+        val match = if (file == null) existing.firstOrNull { it.uri != null || it.state in inFlightStates || isMissingArchiveJob(it) }
+            else existing.firstOrNull { isMissingArchiveJob(it) || (file.replaces != null && it.uri == file.replaces) }
+        if (file == null && match != null) return match.id
+        val values = request.values().apply {
+            put("media_key", key)
+            put("state", DownloadState.COMPLETE.name)
+            put("progress", 100)
+            put("message", if (file == null) "Media not on this device" else "Saved for offline use")
+            put("uri", file?.uri?.toString())
+            put("mime", file?.mime)
+            put("queue_hidden", 1)
+        }
+        return if (match == null) db.insertOrThrow("jobs", null, values) else {
+            db.update("jobs", values, "id = ?", arrayOf(match.id.toString()))
+            match.id
+        }
+    }
+
+    private fun isMissingArchiveJob(job: DownloadJob) = job.state == DownloadState.COMPLETE && job.uri == null
 
     internal fun takeJob(): DownloadJob? = transaction { db ->
         val job = db.rawQuery("SELECT * FROM jobs WHERE state = 'QUEUED' ORDER BY queued_at, id LIMIT 1", null)

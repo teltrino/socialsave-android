@@ -44,6 +44,8 @@ flowchart TD
 | `DownloadStore` | SQLite jobs, local and linked playlists, ordered membership, shared media references, and recovery of interrupted state. |
 | `DownloadService` | Sequential foreground sync and download operations, cancellation, notifications, retry, FFmpeg processing, and MediaStore publishing. |
 | `PlaybackService` | Offline audio playback from MediaStore, with a selectable playback queue, Shuffle, Repeat, and a platform MediaSession for system controls. |
+| `VideoActivity` / `PlaybackBookmarks` | Local video playback and playback checkpoints that survive app restarts. |
+| `LibraryMedia` / `PlaylistArchive` | File-picker imports, storage size reporting, explicit file removal, and portable playlist backups with optional media copies. |
 | `DownloadSettings` / `NetworkFailure` | Format selectors and network failure classification. |
 
 Previewing a YouTube link does not require full format extraction. Update network requests do not hold the extraction lock; installation waits for an active extraction, then atomically replaces the verified engine file. Media is staged privately, copied to a pending MediaStore item, and made visible only on success.
@@ -53,5 +55,7 @@ Transient failures can trigger one fresh extraction using IPv4. Resolution is a 
 The queue persists across process exits. The user can resume it from the app when Android stops foreground work. Playlist sync matches saved media by source and format and keeps local files when an entry disappears from the source.
 
 Local playlists reference completed downloads. Membership and order edits apply to the playlist without making copies of the files. A linked playlist uses source order until the user saves a custom order. Later syncs update membership and append newly discovered items.
+
+Imports use MediaStore copies so the selected originals remain available. Backups store playlist sources and ordered membership in a versioned ZIP. Restore merges playlists and leaves placeholders for missing media when restoring a metadata-only backup.
 
 The historical package ID `com.sahab.downloader` is retained so existing installations can receive signed updates.

@@ -7,5 +7,6 @@ There is no analytics SDK, advertising SDK, app account, or application backend 
 - Preview metadata, playlist names, saved links, playlist membership and order, job state, completed-file references, engine version, and recent error details are stored locally. Media is saved to `Downloads/Tellawy downloader`. Audio playback reads files from the device.
 - Copy details places diagnostic text on the clipboard only when requested. Error output can include source URLs; review it before sharing publicly.
 - Notifications, foreground-service permissions, and a wake lock support ongoing downloads. Broad file-storage permission is not requested; MediaStore publishes completed files.
+- Import reads files you select in Android’s file picker and saves copies in Downloads. Playback bookmarks are stored on the device. Manual backups go to the location you choose and can contain source links, playlist titles, and optional media files.
 
 This describes this app's code, not the practices of third-party websites or the device's operating system.

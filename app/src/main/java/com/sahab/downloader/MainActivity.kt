@@ -22,6 +22,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.format.Formatter
 import android.text.TextWatcher
 import android.view.DragEvent
 import android.view.Gravity
@@ -33,6 +34,7 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -61,6 +63,9 @@ class MainActivity : Activity() {
     }
 
     private val store by lazy { DownloadStore.get(applicationContext) }
+    private val bookmarks by lazy { PlaybackBookmarks(applicationContext) }
+    private val files by lazy { LibraryMedia(applicationContext) }
+    private val archives by lazy { PlaylistArchive(applicationContext) }
     private val displayTypeface by lazy { resources.getFont(R.font.tellawy_display) }
     private val handler = Handler(Looper.getMainLooper())
     private val inspector = Executors.newSingleThreadExecutor()
@@ -92,6 +97,7 @@ class MainActivity : Activity() {
     private val nowPlaying by lazy { NowPlayingPanel(this, ::showPlaylistOrder) }
     private var downloader: DownloadViews? = null
     private var list: ListViews? = null
+    private var libraryProgress: AlertDialog? = null
 
     private data class DownloadViews(
         val link: EditText, val preview: LinearLayout, val art: ImageView, val title: TextView, val metadata: TextView,
@@ -100,7 +106,7 @@ class MainActivity : Activity() {
 
     private data class ListViews(
         val title: TextView, val summary: TextView, val action: Button?, val play: View?, val options: View?,
-        val adapter: Rows, val items: ListView,
+        val adapter: Rows, val items: ListView, val resume: Button?,
     )
 
     private val refresh = object : Runnable {
@@ -438,13 +444,19 @@ class MainActivity : Activity() {
             }
             Page.QUEUE -> iconControl(TellawySymbol.MORE, "Queue options", tap = ::showQueueOptions)
             Page.LIBRARY -> iconControl(TellawySymbol.MORE, "Library options") { anchor ->
-                showActions(anchor, listOf("Open Android Downloads" to ::openAndroidDownloads))
+                showActions(anchor, listOf(
+                    "Manage storage" to ::showLibraryStorage,
+                    "Open Android Downloads" to ::openAndroidDownloads,
+                ))
             }
             Page.DOWNLOAD -> null
         }
         view.addView(row().apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            if (page == Page.PLAYLISTS && selected == null) addView(iconControl(TellawySymbol.MORE, "Playlist backup options") { anchor ->
+                showActions(anchor, listOf("Back up playlists" to ::chooseBackup, "Restore backup" to ::chooseRestore))
+            })
             if (options != null) addView(options)
         })
         val summary = text("", 14, MUTED)
@@ -473,6 +485,7 @@ class MainActivity : Activity() {
         }
         val action = when {
             page == Page.QUEUE -> quietButton("Resume queue") { editStore { startQueue() } }
+            page == Page.LIBRARY -> quietButton("Import files", tap = ::chooseImport)
             selected != null -> quietButton("Add files") {
                 val playlist = store.playlists().firstOrNull { it.id == selected } ?: return@quietButton
                 if (playlist.isLocal) showAddFiles(playlist) else syncPlaylist(selected)
@@ -492,6 +505,13 @@ class MainActivity : Activity() {
                 if (action != null) addView(action)
             })
         }
+        val resume = if (page == Page.LIBRARY) quietButton("Continue playback") {
+            val job = store.savedJob(bookmarks.latest()) ?: return@quietButton
+            playFile(job, audioTracks(store.savedJobs()))
+        }.apply {
+            visibility = View.GONE
+            view.addView(this, LinearLayout.LayoutParams(-2, -2))
+        } else null
         view.gap(7)
         val adapter = Rows()
         val items = ListView(this).apply {
@@ -502,7 +522,7 @@ class MainActivity : Activity() {
             this.adapter = adapter
         }
         view.addView(items, LinearLayout.LayoutParams(-1, 0, 1f))
-        list = ListViews(title, summary, action, play, options, adapter, items)
+        list = ListViews(title, summary, action, play, options, adapter, items, resume)
         view.requestFocus()
         return view
     }
@@ -623,6 +643,9 @@ class MainActivity : Activity() {
                 val tracks = audioTracks(jobs)
                 playableTracks = tracks
                 views.play?.visibility = if (tracks.isEmpty()) View.GONE else View.VISIBLE
+                val latest = store.savedJob(bookmarks.latest())
+                views.resume?.visibility = if (latest == null) View.GONE else View.VISIBLE
+                if (latest != null) views.resume?.contentDescription = "Continue playback: ${jobTitle(latest)}"
                 jobs.map(Row::Media).ifEmpty {
                     if (libraryQuery.isNotBlank()) listOf(Row.Empty("No matches", "Try another title or media type."))
                     else listOf(Row.Empty(when (libraryKind) {
@@ -634,12 +657,11 @@ class MainActivity : Activity() {
             }
             Page.DOWNLOAD -> emptyList()
         }
-        views.adapter.submit(rows, playableTracks, displayedPlaylist)
+        views.adapter.submit(rows, playableTracks, displayedPlaylist, force)
     }
 
-    private fun libraryJobs() = store.jobs().filter {
-        it.state == DownloadState.COMPLETE && it.uri != null &&
-            (libraryKind == null || it.request.kind == libraryKind) &&
+    private fun libraryJobs() = store.savedJobs().filter {
+        (libraryKind == null || it.request.kind == libraryKind) &&
             (libraryQuery.isBlank() || jobTitle(it).contains(libraryQuery.trim(), ignoreCase = true))
     }
 
@@ -659,10 +681,10 @@ class MainActivity : Activity() {
         private var playableTracks = emptyList<DownloadJob>()
         private var playlist: SavedPlaylist? = null
 
-        fun submit(rows: List<Row>, tracks: List<DownloadJob>, owner: SavedPlaylist?) {
+        fun submit(rows: List<Row>, tracks: List<DownloadJob>, owner: SavedPlaylist?, force: Boolean) {
             playableTracks = tracks
             playlist = owner
-            if (data != rows) {
+            if (force || data != rows) {
                 data = rows
                 notifyDataSetChanged()
             }
@@ -710,12 +732,22 @@ class MainActivity : Activity() {
     private fun jobRow(job: DownloadJob, tracks: List<DownloadJob>, playlist: SavedPlaylist?): View {
         val ready = job.state == DownloadState.COMPLETE && job.uri != null
         val audio = job.request.kind == MediaKind.AUDIO
-        val format = if (audio) "MP3" else "MP4"
+        val format = when (job.mimeType) {
+            null -> if (audio) "MP3" else "MP4"
+            "audio/mpeg" -> "MP3"
+            "audio/mp4" -> "M4A"
+            else -> job.mimeType.substringAfter('/').removePrefix("x-").uppercase(Locale.ROOT)
+        }
         val status = when (job.state) {
             DownloadState.RUNNING -> if (job.progress < 0) job.message.ifEmpty { "Downloading" }
                 else "Downloading · ${job.progress.coerceIn(0, 100)}%"
             DownloadState.QUEUED -> "Waiting"
-            DownloadState.COMPLETE -> "On device"
+            DownloadState.COMPLETE -> when {
+                !ready -> "Media not on this device"
+                !audio && bookmarks.completed(job.id) -> "Watched"
+                bookmarks.position(job.id) > 0 -> "Resume at ${time(bookmarks.position(job.id))}"
+                else -> "On device"
+            }
             DownloadState.FAILED -> "Failed"
             DownloadState.CANCELED -> "Canceled"
         }
@@ -816,7 +848,7 @@ class MainActivity : Activity() {
 
     private fun showPlaylistSource() {
         AlertDialog.Builder(this).setTitle("Add playlist")
-            .setItems(arrayOf("Create from downloaded files", "Link a YouTube playlist")) { _, index ->
+            .setItems(arrayOf("Create from library", "Link a YouTube playlist")) { _, index ->
                 if (index == 0) showLocalPlaylistForm() else showPlaylistForm("")
             }.show()
     }
@@ -1249,7 +1281,10 @@ class MainActivity : Activity() {
             if (playlist != null) add("Remove from playlist" to {
                 removeFileFromPlaylist(playlist.id, job.id)
             })
-            if (playlist?.isLocal != true) when (job.state) {
+            if (job.state == DownloadState.COMPLETE && job.uri == null && Engine.link(job.request.url) == job.request.url) {
+                add("Download file" to { editStore { store.enqueue(job.request); startQueue() } })
+            }
+            when (job.state) {
                 DownloadState.QUEUED, DownloadState.RUNNING -> add("Cancel download" to {
                     editStore { DownloadService.cancel(this@MainActivity, job.id) }
                 })
@@ -1308,7 +1343,7 @@ class MainActivity : Activity() {
     }
 
     private fun playFile(job: DownloadJob, tracks: List<DownloadJob>, sourcePlaylistId: Long? = null) {
-        val file = job.uri?.let(Uri::parse) ?: return
+        if (job.uri == null) return
         if (job.request.kind == MediaKind.AUDIO) {
             try {
                 PlaybackService.play(
@@ -1318,11 +1353,7 @@ class MainActivity : Activity() {
                 toast("Could not start audio playback")
             }
         } else {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(file, job.mimeType ?: "video/mp4")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            open(intent, "No video player could open this file")
+            startActivity(Intent(this, VideoActivity::class.java).putExtra("job_id", job.id))
         }
     }
 
@@ -1346,12 +1377,140 @@ class MainActivity : Activity() {
             if (source != null) add("Open source link" to {
                 open(Intent(Intent.ACTION_VIEW, Uri.parse(source)), "Could not open the source link")
             })
+            add("Delete from device" to { confirmDelete(job) })
         }
         showActions(anchor, choices)
     }
 
     private fun openAndroidDownloads() {
         open(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS), "Open Downloads in your file manager")
+    }
+
+    private fun chooseImport() = pickDocument(PICK_MEDIA, Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        type = "*/*"
+        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    })
+
+    private fun chooseBackup() {
+        AlertDialog.Builder(this).setTitle("Back up playlists")
+            .setItems(arrayOf("Playlists only", "Playlists and media files")) { _, option ->
+                pickDocument(if (option == 0) SAVE_PLAYLIST_BACKUP else SAVE_FULL_BACKUP,
+                    Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_TITLE, if (option == 0) "Tellawy-playlists.zip" else "Tellawy-library.zip")
+                    })
+            }.show()
+    }
+
+    private fun chooseRestore() = pickDocument(OPEN_BACKUP, Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*" })
+
+    @Suppress("DEPRECATION")
+    private fun pickDocument(request: Int, intent: Intent) {
+        try {
+            startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE), request)
+        } catch (_: ActivityNotFoundException) {
+            toast("Android could not open the file picker")
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == PICK_MEDIA) {
+            val clips = data.clipData
+            val selection = if (clips == null) listOfNotNull(data.data)
+                else List(clips.itemCount) { clips.getItemAt(it).uri }.filterNotNull().distinct()
+            libraryWork("Importing media…", {
+                var added = 0
+                var skipped = 0
+                var failed = 0
+                selection.forEach { uri ->
+                    try {
+                        if (files.import(uri)) added++ else skipped++
+                    } catch (_: Exception) {
+                        failed++
+                    }
+                }
+                "$added imported · $skipped already in library · $failed failed"
+            }, { toast(it) })
+            return
+        }
+        val uri = data.data ?: return
+        when (requestCode) {
+            SAVE_PLAYLIST_BACKUP, SAVE_FULL_BACKUP -> libraryWork("Creating backup…", {
+                archives.export(uri, requestCode == SAVE_FULL_BACKUP)
+            }, { result ->
+                val unavailable = if (result.unavailable > 0) " · ${result.unavailable} unavailable files skipped" else ""
+                toast("${result.playlists} playlists and ${result.media} media files backed up$unavailable")
+            })
+            OPEN_BACKUP -> libraryWork("Restoring backup…", { archives.restore(uri) }, { result ->
+                val waiting = if (result.unavailable > 0) " · ${result.unavailable} playlists syncing and skipped" else ""
+                toast("${result.playlists} playlists and ${result.media} media files restored$waiting")
+            })
+        }
+    }
+
+    private fun showLibraryStorage() = libraryWork("Checking saved media…", files::storage, ::displayLibraryStorage)
+
+    private fun displayLibraryStorage(entries: List<StoredMedia>) {
+        val audio = entries.filter { it.job.request.kind == MediaKind.AUDIO }.sumOf { it.bytes ?: 0 }
+        val video = entries.filter { it.job.request.kind == MediaKind.VIDEO }.sumOf { it.bytes ?: 0 }
+        val unknown = entries.count { it.bytes == null }
+        val info = if (entries.isEmpty()) "No media saved on this device." else buildString {
+            append("Audio ${Formatter.formatFileSize(this@MainActivity, audio)} · Video ${Formatter.formatFileSize(this@MainActivity, video)}")
+            if (unknown > 0) append("\n$unknown files with unknown size")
+        }
+        val content = column().apply {
+            setPadding(dp(20), dp(12), dp(20), 0)
+            addView(text(info, 15, MUTED))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Manage storage").setView(content).setPositiveButton("Done", null).create()
+        if (entries.isNotEmpty()) content.addView(ListView(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, entries.map { item ->
+                val size = item.bytes?.let { Formatter.formatFileSize(this@MainActivity, it) } ?: "Unknown size"
+                "${jobTitle(item.job)}\n$size"
+            })
+            setOnItemClickListener { _, _, index, _ ->
+                dialog.dismiss()
+                confirmDelete(entries[index].job, returnToStorage = true)
+            }
+        }, LinearLayout.LayoutParams(-1, dp((resources.configuration.screenHeightDp / 2).coerceIn(140, 440))))
+        dialog.show()
+    }
+
+    private fun confirmDelete(job: DownloadJob, returnToStorage: Boolean = false) {
+        AlertDialog.Builder(this).setTitle("Delete from device?")
+            .setMessage("“${jobTitle(job)}” will be deleted from Downloads and removed from every Tellawy playlist that uses it.")
+            .setNegativeButton("Keep") { _, _ -> if (returnToStorage) showLibraryStorage() }
+            .setPositiveButton("Delete") { _, _ ->
+                if (PlaybackService.state?.jobId == job.id) PlaybackService.stop(this)
+                libraryWork("Deleting media…", { files.delete(job) }, { removed ->
+                    toast(if (removed) "Deleted from device" else "This file is no longer in the library")
+                    if (returnToStorage) showLibraryStorage()
+                })
+            }.show()
+    }
+
+    private fun <T> libraryWork(title: String, perform: () -> T, finished: (T) -> Unit) {
+        libraryProgress?.dismiss()
+        val progress = AlertDialog.Builder(this).setMessage(title).setCancelable(false).show()
+        libraryProgress = progress
+        libraryExecutor.execute {
+            val result = runCatching(perform)
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                progress.dismiss()
+                if (libraryProgress === progress) libraryProgress = null
+                refreshList(force = true)
+                result.onSuccess(finished).onFailure { error ->
+                    AlertDialog.Builder(this).setTitle("Could not complete the operation")
+                        .setMessage(error.message?.take(240) ?: "Try again with a file stored on this device.")
+                        .setPositiveButton("OK", null).show()
+                }
+            }
+        }
     }
 
     private fun open(intent: Intent, unavailable: String) {
@@ -1435,6 +1594,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Engine.autoUpdate(applicationContext)
+        refreshList(force = true)
         handler.post(refresh)
     }
 
@@ -1446,6 +1606,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         cancelPreview()
         inspector.shutdownNow()
+        libraryProgress?.dismiss()
         nowPlaying.dismiss()
         super.onDestroy()
     }
@@ -1659,6 +1820,11 @@ class MainActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     private companion object {
+        val libraryExecutor = Executors.newSingleThreadExecutor()
+        const val PICK_MEDIA = 201
+        const val SAVE_PLAYLIST_BACKUP = 202
+        const val SAVE_FULL_BACKUP = 203
+        const val OPEN_BACKUP = 204
         val BG = 0xFFF7F3EB.toInt()
         val SURFACE = 0xFFFFFCF7.toInt()
         val INPUT = SURFACE

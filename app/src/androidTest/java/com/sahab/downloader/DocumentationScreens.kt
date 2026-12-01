@@ -23,23 +23,33 @@ import java.io.File
 
 class DocumentationScreens : Instrumentation() {
     private var captureRequested = false
+    private var libraryVerificationRequested = false
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         captureRequested = arguments.getString("captureScreenshots") == "1"
+        libraryVerificationRequested = arguments.getString("verifyLibrary") == "1"
         start()
     }
 
     override fun onStart() {
         val result = Bundle()
         try {
-            check(captureRequested) { "Pass -e captureScreenshots 1 to capture the screenshots." }
+            check(captureRequested != libraryVerificationRequested) {
+                "Choose -e captureScreenshots 1 or -e verifyLibrary 1."
+            }
             check(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") {
                 "Documentation capture requires a disposable Android emulator."
             }
             val store = DownloadStore.get(targetContext)
             check(store.jobs().isEmpty() && store.playlists().isEmpty()) {
-                "Documentation capture requires a fresh app install."
+                "Verification requires a fresh app install."
+            }
+            if (libraryVerificationRequested) {
+                LibraryVerification(targetContext, context).run()
+                result.putString("stream", "\nTELLAWY LIBRARY VERIFIED\n")
+                finish(Activity.RESULT_OK, result)
+                return
             }
             seed(store)
             val activity = startActivitySync(Intent(Intent.ACTION_SEND).apply {
