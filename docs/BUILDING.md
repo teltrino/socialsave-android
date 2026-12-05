@@ -55,6 +55,15 @@ See [third-party notices](../THIRD_PARTY_NOTICES.md) for the dependency/source m
 
 GitHub Actions runs the same unit tests, lint, and debug build on Ubuntu with JDK 17. It needs no release key. Physical-device checks remain necessary for native execution, conversion, storage, notifications, and manufacturer background restrictions.
 
+On a fresh, disposable Android emulator, install the debug and Android test APKs and run the playback and browser-session smoke check. It uses a bundled test video and synthetic cookies.
+
+```sh
+bash ./gradlew assembleDebug assembleDebugAndroidTest
+adb install -t app/build/outputs/apk/debug/app-debug.apk
+adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -r -e verifyPlaybackAndSessions 1 com.sahab.downloader.test/com.sahab.downloader.DocumentationScreens
+```
+
 ## README screenshots
 
 Run the [Android screenshot workflow](https://github.com/teltrino/socialsave-android/actions/workflows/android-screenshots.yml) to refresh the gallery. It installs a debug build on a fresh Android 12 emulator, opens the actual screens with demo media, and uploads five full-resolution PNGs as `tellawy-screenshots`.

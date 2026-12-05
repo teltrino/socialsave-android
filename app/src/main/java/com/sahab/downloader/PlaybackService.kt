@@ -16,6 +16,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
@@ -43,7 +44,8 @@ data class AudioPlaybackState(
     val playlistId: Long?,
     val shuffle: Boolean,
     val repeatMode: AudioRepeatMode,
-    val upNext: List<PlaybackQueueItem>
+    val upNext: List<PlaybackQueueItem>,
+    val speedPercent: Int = 100,
 )
 
 class PlaybackService : Service() {
@@ -61,6 +63,7 @@ class PlaybackService : Service() {
         private const val SKIP_TO = "skipTo"
         private const val TOGGLE_SHUFFLE = "toggleShuffle"
         private const val CYCLE_REPEAT = "cycleRepeat"
+        private const val SET_SPEED = "setSpeed"
         private const val UPDATE_PLAYLIST = "updatePlaylist"
         private const val IDLE_LIMIT_MS = 10 * 60_000L
 
@@ -94,6 +97,7 @@ class PlaybackService : Service() {
         fun skipTo(context: Context, jobId: Long) = command(context, SKIP_TO, jobId)
         fun toggleShuffle(context: Context) = command(context, TOGGLE_SHUFFLE)
         fun cycleRepeat(context: Context) = command(context, CYCLE_REPEAT)
+        fun setSpeed(context: Context, percent: Int) = command(context, SET_SPEED, percent.toLong())
 
         fun updatePlaylistOrder(context: Context, playlistId: Long, jobs: List<DownloadJob>) {
             if (state?.playlistId != playlistId) return
@@ -143,6 +147,8 @@ class PlaybackService : Service() {
     private var tracks = emptyMap<Long, Track>()
     private var playlistId: Long? = null
     private var repeatMode = AudioRepeatMode.OFF
+    private var speedPercent = 100
+    private var appliedSpeed = 100
     private val repeatAll get() = repeatMode == AudioRepeatMode.ALL
     private var player: MediaPlayer? = null
     private var playerJobId: Long? = null
@@ -173,6 +179,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        speedPercent = settings.getInt("speed", 100).takeIf { it in playbackRates } ?: 100
         val savedRepeat = settings.getString("repeat", null)
         repeatMode = AudioRepeatMode.entries.firstOrNull { it.name == savedRepeat } ?: AudioRepeatMode.OFF
         val notifications = getSystemService(NotificationManager::class.java)
@@ -221,6 +228,7 @@ class PlaybackService : Service() {
             SKIP_TO -> skipTo(intent.getLongExtra("value", 0))
             TOGGLE_SHUFFLE -> toggleShuffle()
             CYCLE_REPEAT -> cycleRepeat()
+            SET_SPEED -> setSpeed(intent.getLongExtra("value", 100).toInt())
             UPDATE_PLAYLIST -> pendingUpdate.getAndSet(null)?.let(::updatePlaylist)
             STOP -> finishSession()
         }
@@ -390,11 +398,37 @@ class PlaybackService : Service() {
             requestedFocus = hasFocus
         }
         if (hasFocus) {
-            player?.start()
+            startAtCurrentSpeed()
             playerCompleted = false
         } else if (!requestedFocus) {
             wantsPlayback = false
             Toast.makeText(this, "Audio is currently in use", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun startAtCurrentSpeed() {
+        player?.start()
+        applySpeed()
+    }
+
+    private fun setSpeed(percent: Int) {
+        if (percent !in playbackRates || speedPercent == percent) return
+        speedPercent = percent
+        settings.edit().putInt("speed", speedPercent).apply()
+        applySpeed()
+        publishPlayback()
+    }
+
+    private fun applySpeed() {
+        val source = player ?: return
+        if (!isPlaying() || speedPercent == appliedSpeed) return
+        try {
+            source.playbackParams = PlaybackParams().setSpeed(speedPercent / 100f)
+            appliedSpeed = speedPercent
+        } catch (_: IllegalArgumentException) {
+            speedPercent = appliedSpeed
+            settings.edit().putInt("speed", speedPercent).apply()
+            Toast.makeText(this, "This speed is unavailable for this file", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -403,7 +437,7 @@ class PlaybackService : Service() {
         when (change) {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasFocus = true
-                if (prepared && wantsPlayback) player?.start()
+                if (prepared && wantsPlayback) startAtCurrentSpeed()
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
                 wantsPlayback = false
@@ -444,7 +478,8 @@ class PlaybackService : Service() {
             playlistId = playlistId,
             shuffle = order.shuffled,
             repeatMode = repeatMode,
-            upNext = upcoming
+            upNext = upcoming,
+            speedPercent = speedPercent,
         ).also { state = it }
     }
 
@@ -467,7 +502,7 @@ class PlaybackService : Service() {
             .build())
         session.setPlaybackState(PlaybackState.Builder()
             .setActions(actions)
-            .setState(playerState, current.positionMs, if (current.playing) 1f else 0f)
+            .setState(playerState, current.positionMs, if (current.playing) current.speedPercent / 100f else 0f)
             .build())
         if (foreground) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(current))
         handler.removeCallbacks(tick)
@@ -533,6 +568,7 @@ class PlaybackService : Service() {
         player = null
         playerJobId = null
         prepared = false
+        appliedSpeed = 100
         source?.release()
     }
 

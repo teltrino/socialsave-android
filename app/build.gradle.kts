@@ -16,8 +16,8 @@ android {
         applicationId = "com.sahab.downloader"
         minSdk = 31
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.1.0"
+        versionCode = 16
+        versionName = "1.4.0"
         testInstrumentationRunner = "com.sahab.downloader.DocumentationScreens"
         ndk { abiFilters += targetAbi?.let(::listOf) ?: supportedAbis }
     }

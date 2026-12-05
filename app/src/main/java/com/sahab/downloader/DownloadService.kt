@@ -21,6 +21,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
+import java.net.HttpURLConnection
 import java.util.concurrent.Executors
 
 class DownloadService : Service() {
@@ -53,6 +54,7 @@ class DownloadService : Service() {
         val thread: Thread = Thread.currentThread()
         val processId = "queue-${System.nanoTime()}"
         @Volatile var stopReason: StopReason? = null
+        @Volatile var socialConnection: HttpURLConnection? = null
 
         fun checkActive() {
             if (stopReason != null || Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -172,33 +174,18 @@ class DownloadService : Service() {
 
     private fun download(work: Operation, job: DownloadJob): DownloadState {
         val staging = File(cacheDir, "queue-download-${job.id}")
-        val outputPaths = File(staging, "output-paths.txt")
+        val sessionId = job.request.socialSessionId
         return try {
             work.checkActive()
             check(!staging.exists() || staging.deleteRecursively()) { "Could not clear interrupted download storage" }
             check(staging.mkdirs()) { "Could not prepare download storage" }
-            report(work, job, "Preparing download engine…", -1)
-            for (attempt in 0..1) {
-                try {
-                    if (outputPaths.exists()) check(outputPaths.delete()) { "Could not clear the previous extraction result" }
-                    extract(work, job, staging, outputPaths, recovery = attempt > 0)
-                    break
-                } catch (e: Exception) {
-                    work.checkActive()
-                    if (attempt > 0 || !NetworkFailure.canRetry(DownloadFailure.details(e))) throw e
-                    report(work, job, "Connection interrupted. Refreshing media links and retrying with IPv4…", -1)
-                    Thread.sleep(2000)
-                }
+            val file = if (sessionId == null) {
+                downloadPublicSocial(work, job, staging) ?: downloadWithEngine(work, job, staging)
+            } else {
+                downloadWithSocialSession(work, job, staging, sessionId)
             }
             work.checkActive()
             report(work, job, "Saving to Downloads…", -1)
-            val extension = if (job.request.kind == MediaKind.AUDIO) "mp3" else "mp4"
-            val directory = staging.canonicalFile
-            val file = outputPaths.takeIf { it.isFile }?.useLines { lines ->
-                lines.map { File(it).canonicalFile }.firstOrNull {
-                    it.parentFile == directory && it.isFile && it.length() > 0 && it.extension.equals(extension, ignoreCase = true)
-                }
-            } ?: error("The source did not produce a $extension file")
             publish(work, job, file)
             DownloadState.COMPLETE
         } catch (e: Exception) {
@@ -206,8 +193,16 @@ class DownloadService : Service() {
                 StopReason.CANCEL -> { store.cancelRunning(job.id); DownloadState.CANCELED }
                 StopReason.PAUSE -> { store.pauseRunning(job.id); DownloadState.QUEUED }
                 null -> {
-                    val details = DownloadFailure.details(e)
-                    store.fail(job.id, DownloadFailure.summary(details), details)
+                    if (sessionId != null) {
+                        // The engine output may contain account or signed media URLs.
+                        val details = if (e is SocialSessionUnavailable) e.message.orEmpty() else
+                            "Open the original post in your browser to check access. You can import a fresh cookie file from Social and retry."
+                        store.fail(job.id, "Download with browser session failed", details)
+                    } else {
+                        val details = DownloadFailure.details(e)
+                        val socialIssue = if (DownloadLinks.isSocial(job.request.url)) DownloadFailure.socialIssue(details) else null
+                        store.fail(job.id, socialIssue?.title ?: DownloadFailure.summary(details), details)
+                    }
                     DownloadState.FAILED
                 }
             }
@@ -216,11 +211,95 @@ class DownloadService : Service() {
         }
     }
 
-    private fun extract(work: Operation, job: DownloadJob, staging: File, outputPaths: File, recovery: Boolean) = Engine.run(this) {
+    private fun downloadWithSocialSession(work: Operation, job: DownloadJob, staging: File, sessionId: String): File {
+        val platform = SocialCookiePlatform.forUrl(job.request.url)
+            ?: throw SocialSessionUnavailable("Choose a supported HTTPS social video link to use a browser session.")
+        report(work, job, "Preparing ${platform.label} browser session…", -1)
+        return SocialCookies(this).withSessionFile(platform, sessionId) { cookieFile ->
+            downloadUsingEngine(work, job, staging, cookieFile = cookieFile)
+        }
+    }
+
+    private fun downloadPublicSocial(work: Operation, job: DownloadJob, staging: File): File? {
+        if (!PublicSocialVideo.supports(job.request)) return null
+        report(work, job, "Checking public reel…", -1)
+        var lastUpdate = 0L
+        return PublicSocialVideo.download(job.request.url, staging, work::checkActive, { work.socialConnection = it }) { progress ->
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdate > 800) {
+                lastUpdate = now
+                report(work, job, "Downloading social video…", progress)
+            }
+        }
+    }
+
+    private fun downloadWithEngine(work: Operation, job: DownloadJob, staging: File): File {
+        try {
+            return downloadUsingEngine(work, job, staging)
+        } catch (first: Exception) {
+            work.checkActive()
+            if (job.request.kind != MediaKind.VIDEO || !DownloadLinks.isTwitterPost(job.request.url) ||
+                !DownloadFailure.canTryPublicTwitter(DownloadFailure.details(first))) throw first
+            val alternate = File(staging, "public-x")
+            if (!alternate.mkdir()) throw first
+            report(work, job, "Trying the public X video source…", -1)
+            return try {
+                downloadUsingEngine(work, job, alternate, publicTwitter = true)
+            } catch (_: Exception) {
+                work.checkActive()
+                throw first
+            }
+        }
+    }
+
+    private fun downloadUsingEngine(
+        work: Operation,
+        job: DownloadJob,
+        staging: File,
+        publicTwitter: Boolean = false,
+        cookieFile: File? = null,
+    ): File {
+        val outputPaths = File(staging, "output-paths.txt")
+        if (!publicTwitter && cookieFile == null) report(work, job, "Preparing download engine…", -1)
+        val lastAttempt = if (publicTwitter || cookieFile != null) 0 else 1
+        for (attempt in 0..lastAttempt) {
+            try {
+                if (outputPaths.exists()) check(outputPaths.delete()) { "Could not clear the previous extraction result" }
+                extract(work, job, staging, outputPaths, recovery = attempt > 0, publicTwitter = publicTwitter, cookieFile = cookieFile)
+                break
+            } catch (e: Exception) {
+                work.checkActive()
+                if (attempt == lastAttempt) throw e
+                val details = DownloadFailure.details(e)
+                val socialIssue = if (DownloadLinks.isSocial(job.request.url)) DownloadFailure.socialIssue(details) else null
+                if (socialIssue != null || !NetworkFailure.canRetry(details)) throw e
+                report(work, job, "Connection interrupted. Refreshing media links and retrying with IPv4…", -1)
+                Thread.sleep(2000)
+            }
+        }
+        val extension = if (job.request.kind == MediaKind.AUDIO) "mp3" else "mp4"
+        val directory = staging.canonicalFile
+        return outputPaths.takeIf { it.isFile }?.useLines { lines ->
+            lines.map { File(it).canonicalFile }.firstOrNull {
+                it.parentFile == directory && it.isFile && it.length() > 0 && it.extension.equals(extension, ignoreCase = true)
+            }
+        } ?: error("The source did not produce a $extension file")
+    }
+
+    private fun extract(
+        work: Operation,
+        job: DownloadJob,
+        staging: File,
+        outputPaths: File,
+        recovery: Boolean,
+        publicTwitter: Boolean,
+        cookieFile: File?,
+    ) = Engine.run(this) {
         work.checkActive()
         val media = job.request
         val link = Engine.link(media.url) ?: error("Enter a valid http or https link")
-        val request = Engine.request(this, link, recovery = recovery).apply {
+        val request = Engine.request(this, link, recovery = recovery, cookieFile = cookieFile).apply {
+            if (publicTwitter) addOption("--extractor-args", "twitter:api=syndication")
             addOption("--no-mtime")
             addOption("--restrict-filenames")
             addOption("--progress")
@@ -320,6 +399,7 @@ class DownloadService : Service() {
         if (current.stopReason != null) return
         current.stopReason = reason
         Thread({
+            runCatching { current.socialConnection?.disconnect() }
             runCatching { YoutubeDL.getInstance().destroyProcessById(current.processId) }
             synchronized(operationLock) { if (operation === current) current.thread.interrupt() }
         }, "download-stop").start()

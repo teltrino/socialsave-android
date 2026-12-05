@@ -1,5 +1,6 @@
 package com.sahab.downloader
 
+import android.accessibilityservice.AccessibilityService
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ContentValues
@@ -24,19 +25,21 @@ import java.io.File
 class DocumentationScreens : Instrumentation() {
     private var captureRequested = false
     private var libraryVerificationRequested = false
+    private var playbackVerificationRequested = false
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         captureRequested = arguments.getString("captureScreenshots") == "1"
         libraryVerificationRequested = arguments.getString("verifyLibrary") == "1"
+        playbackVerificationRequested = arguments.getString("verifyPlaybackAndSessions") == "1"
         start()
     }
 
     override fun onStart() {
         val result = Bundle()
         try {
-            check(captureRequested != libraryVerificationRequested) {
-                "Choose -e captureScreenshots 1 or -e verifyLibrary 1."
+            check(listOf(captureRequested, libraryVerificationRequested, playbackVerificationRequested).count { it } == 1) {
+                "Choose captureScreenshots, verifyLibrary, or verifyPlaybackAndSessions."
             }
             check(Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") {
                 "Documentation capture requires a disposable Android emulator."
@@ -48,6 +51,12 @@ class DocumentationScreens : Instrumentation() {
             if (libraryVerificationRequested) {
                 LibraryVerification(targetContext, context).run()
                 result.putString("stream", "\nTELLAWY LIBRARY VERIFIED\n")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
+            if (playbackVerificationRequested) {
+                verifyPlaybackAndSessions(store)
+                result.putString("stream", "\nTELLAWY PLAYBACK AND SESSIONS VERIFIED\n")
                 finish(Activity.RESULT_OK, result)
                 return
             }
@@ -97,6 +106,56 @@ class DocumentationScreens : Instrumentation() {
         } catch (error: Throwable) {
             result.putString("stream", "\nDocumentation capture failed:\n${error.stackTraceToString()}\n")
             finish(Activity.RESULT_CANCELED, result)
+        }
+    }
+
+    private fun verifyPlaybackAndSessions(store: DownloadStore) {
+        SessionVerification(targetContext).run()
+        val title = "Playback verification"
+        seedFile(store, title, MediaKind.VIDEO, "playback.mp4", "video/mp4")
+        targetContext.getSharedPreferences("engine", Context.MODE_PRIVATE).edit()
+            .putLong("lastLaunchCheck", System.currentTimeMillis()).commit()
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            dismissKeyboard(activity)
+            click("Library") { it.contentDescription?.toString() == "Library" }
+            click(title) { it.text?.toString() == title }
+            waitFor("video to start") { findNode { it.contentDescription?.toString() == "Pause video" } }
+            waitFor("video clock to advance") {
+                findNode { it.contentDescription?.toString() == "Video position" && (it.rangeInfo?.current ?: 0f) >= 1000f }
+            }
+            click("pause video") { it.contentDescription?.toString() == "Pause video" }
+            waitFor("paused video") { findNode { it.contentDescription?.toString() == "Play video" } }
+            click("forward 10 seconds") { it.contentDescription?.toString() == "Forward 10 seconds" }
+            waitFor("video to seek forward") {
+                findNode { it.contentDescription?.toString() == "Video position" && (it.rangeInfo?.current ?: 0f) >= 10_000f }
+            }
+            click("back 10 seconds") { it.contentDescription?.toString() == "Back 10 seconds" }
+            waitFor("video to seek back") {
+                findNode { it.contentDescription?.toString() == "Video position" && (it.rangeInfo?.current ?: 10_000f) < 10_000f }
+            }
+            click("Fullscreen") { it.contentDescription?.toString() == "Fullscreen" }
+            waitFor("fullscreen controls") { findNode { it.contentDescription?.toString() == "Exit fullscreen" } }
+            click("Exit fullscreen") { it.contentDescription?.toString() == "Exit fullscreen" }
+            click("Fullscreen before system Back") { it.contentDescription?.toString() == "Fullscreen" }
+            check(uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+            waitFor("system Back to exit fullscreen") { findNode { it.contentDescription?.toString() == "Fullscreen" } }
+            fun selectVideoOption(option: String, value: String) {
+                click("video options") { it.contentDescription?.toString() == "Video options" }
+                click(option) { it.text?.toString() == option }
+                click(value) { it.text?.toString() == value }
+            }
+            selectVideoOption("Video scaling", "Fill")
+            selectVideoOption("Video scaling", "Fit")
+            selectVideoOption("Playback speed", playbackRateLabel(150))
+            click("resume video") { it.contentDescription?.toString() == "Play video" }
+            waitFor("video to resume at a different speed") { findNode { it.contentDescription?.toString() == "Pause video" } }
+            click("Back to library") { it.contentDescription?.toString() == "Back to library" }
+            click(title) { it.text?.toString() == title }
+            waitFor("video to start after reopening") { findNode { it.contentDescription?.toString() == "Pause video" } }
+            click("Back to library") { it.contentDescription?.toString() == "Back to library" }
+        } finally {
+            runOnMainSync { activity.finish() }
         }
     }
 

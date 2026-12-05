@@ -8,7 +8,7 @@
 
 Tellawy Downloader is the Android app in the SocialSave repository. Paste a link or share one from another app to save it as MP4 or MP3. Downloads, conversion, and playback run on the device, with no app account or application server required.
 
-[Screenshots](#screenshots) · [Get started](#get-started) · [Build from source](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md)
+[Download APK](https://github.com/teltrino/socialsave-android/releases/latest) · [Screenshots](#screenshots) · [Build from source](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Privacy](docs/PRIVACY.md)
 
 ## Screenshots
 
@@ -28,24 +28,26 @@ The Download preview crops the [*Big Buck Bunny* thumbnail](https://www.youtube.
 
 ## What you can do
 
-- **Download from a link.** Paste or share a link, check its preview, then choose an MP4 resolution or an MP3 bitrate. Video quality depends on what the source offers.
+- **Download YouTube audio or video.** Paste or share a link, check its preview, and choose an MP4 resolution or MP3 bitrate.
+- **Save social videos.** Open **Social** for public videos from Facebook, Instagram, TikTok, and X (Twitter). Tellawy queues the best available MP4 without a resolution picker.
 - **Manage your queue.** Check progress, filter downloads by status, cancel active work, and retry or clear failed and canceled entries.
 - **Build playlists.** Create collections from local downloads or link a public or unlisted YouTube playlist for on-demand MP3 or MP4 downloads. Reorder tracks, remove them from individual playlists, and keep the original downloads in your library. New items go to the end of a linked playlist once you set a custom order.
 - **Browse and play offline.** Search and filter your library, then share completed files or play audio with Shuffle, Repeat, Up Next, and Android lock-screen controls.
+- **Watch and organize.** Play local videos with fullscreen, adjustable speed, subtitles, saved positions, and folder or playlist navigation. Group audio and video in folders and hold a file to select and act on multiple items.
 - **Import and resume.** Add existing audio and video through the Android file picker. Resume playback from the Library and see which videos you finished in the built-in player.
 - **Manage storage and backups.** See the largest saved files, delete individual copies from the device, and export or restore playlists with an optional copy of the offline media.
 
 ## Get started
 
-Use a phone or tablet running **Android 12 or later**. Build a debug APK with the [build guide](docs/BUILDING.md), or follow the [installation guide](docs/INSTALLATION.md) if you already have a maintainer-signed APK. For an in-place update, use an APK signed with the same key as the version on the device.
+Use a phone or tablet running **Android 12 or later**. Download the maintainer-signed APK from [GitHub Releases](https://github.com/teltrino/socialsave-android/releases/latest) and follow the [installation guide](docs/INSTALLATION.md). For an in-place update, use an APK signed with the same key as the version on the device.
 
-| 1.1.0 APK | Device architectures | Size |
+| 1.4.0 APK | Device architectures | Size |
 | --- | --- | ---: |
-| ARM64 | `arm64-v8a` | 57.5 MiB |
-| Universal | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.7 MiB |
+| ARM64 | `arm64-v8a` | 57.7 MiB |
+| Universal | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |
 
-1. Open **Download** and paste a link, or share it to Tellawy from another app.
-2. Choose **MP4** or **MP3**, select the quality, and start the download.
+1. Open **YouTube** for a YouTube link and choose MP4 or MP3 and the quality.
+2. Open **Social** for a reel or social video link and tap **Download MP4**. Shared links from Facebook, Instagram, TikTok, and X open this tab automatically.
 3. Find completed files in **Library** and in `Downloads/Tellawy downloader`. Android MediaStore makes the files available to other apps.
 4. To import a YouTube playlist, select **Set up new playlist** or open the **Playlists** tab.
 
@@ -53,7 +55,11 @@ Use a phone or tablet running **Android 12 or later**. Build a debug APK with th
 
 Earlier releases were tested on an OPPO Reno4 running Android 12 with YouTube videos and Shorts, MP3 and MP4 downloads, and Instagram Reels. Results on other sites depend on yt-dlp and can change as those sites change.
 
-YouTube playlist sync needs a public or unlisted playlist. Account-private lists such as **Liked videos** and **Watch Later** require account access. Tellawy has no account or cookie import. Download only media you have permission to save.
+Eligible public Facebook Reels can be saved from a direct MP4 served by Facebook. Tellawy uses yt-dlp for other sources and can try X's public embed endpoint if standard X extraction fails. Availability depends on what each platform exposes to guests.
+
+YouTube playlist sync needs a public or unlisted playlist. Account-private lists such as **Liked videos** and **Watch Later** require account access. Download only media you have permission to save.
+
+**Social → Browser cookies** imports a Netscape cookie file for a selected platform. Choose a session download to use it for a specific link. Provider account restrictions and session expiry still apply.
 
 The queue processes one item at a time. If Android stops the app, reopen it and select **Resume queue** in the **Queue** tab. Interrupted downloads restart from the beginning, and large files need space for staging and the final copy.
 

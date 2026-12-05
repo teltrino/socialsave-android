@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.4.0
+
+- Restored Tellawy's video overlay on Android's VideoView with 10-second skips, fullscreen, Fit and Fill, playback speed, video queues, and subtitles.
+- Added optional, per-site browser session import for Facebook, Instagram, TikTok, and X. Each session download is selected explicitly.
+
+## 1.3.2
+
+- Use Android's VideoView for in-app playback, with saved positions, folder and playlist navigation, and an external player option for playback errors.
+- Show a specific error for age-restricted social videos that require an eligible signed-in account.
+
+## 1.3.1
+
+- Added X (Twitter) to Social and a public embed fallback for eligible video posts.
+- Normalize direct Instagram and TikTok post links into their public post URLs for extraction.
+- Handle video player initialization and decoder failures inside the app. Open a file with another player from the Library menu.
+
+## 1.3.0
+
+- Added mixed-media folders in Library, with folder membership included in backups.
+- Added long-press selection, Select all, and actions for adding, removing, sharing, and deleting multiple files.
+- Expanded video playback with fullscreen, rotation, Fit and Fill, 10-second skips, speed, video queues, and supported audio and subtitle tracks. Added speed to the audio player.
+- Added a direct, on-device MP4 path for eligible public Facebook Reels, with yt-dlp fallback when the direct source is unavailable.
+
+## 1.2.1
+
+- Explain social video errors that report sign-in requirements, limited audiences, or unavailable posts. Open the original post directly from the error dialog.
+- Skip automatic network retries for explicit social video access errors.
+
+## 1.2.0
+
+- Added a Social tab for public reels and videos. Paste or share a link to save the best available MP4 without selecting a resolution.
+- Route shared Facebook, Instagram, and TikTok links to Social. YouTube videos, Shorts, and playlists keep their existing download and playlist controls.
+- Retry older failed or canceled social video downloads using Best available quality.
+
 ## 1.1.0
 
 - Import audio and video through the Android file picker and organize the imported copies in playlists.

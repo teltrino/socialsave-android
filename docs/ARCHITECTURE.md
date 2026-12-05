@@ -41,8 +41,9 @@ flowchart TD
 | `LinkPreview` / `YouTubeLink` | Lightweight YouTube metadata, canonical IDs, a bounded 24-hour local cache, and extractor fallback. |
 | `PlaylistExtractor` | Canonical YouTube playlist URLs and ordered, metadata-only retrieval with yt-dlp. |
 | `Engine` | Native runtime initialization, requests, disk caching, serialized extraction/installation, and checksum-verified updates. |
-| `DownloadStore` | SQLite jobs, local and linked playlists, ordered membership, shared media references, and recovery of interrupted state. |
+| `DownloadStore` | SQLite jobs, local and linked playlists, mixed-media folders, ordered membership, shared media references, and recovery of interrupted state. |
 | `DownloadService` | Sequential foreground sync and download operations, cancellation, notifications, retry, FFmpeg processing, and MediaStore publishing. |
+| `PublicSocialVideo` | Direct MP4 retrieval for eligible public Facebook Reels, staged for publishing by `DownloadService`. |
 | `PlaybackService` | Offline audio playback from MediaStore, with a selectable playback queue, Shuffle, Repeat, and a platform MediaSession for system controls. |
 | `VideoActivity` / `PlaybackBookmarks` | Local video playback and playback checkpoints that survive app restarts. |
 | `LibraryMedia` / `PlaylistArchive` | File-picker imports, storage size reporting, explicit file removal, and portable playlist backups with optional media copies. |
@@ -56,6 +57,6 @@ The queue persists across process exits. The user can resume it from the app whe
 
 Local playlists reference completed downloads. Membership and order edits apply to the playlist without making copies of the files. A linked playlist uses source order until the user saves a custom order. Later syncs update membership and append newly discovered items.
 
-Imports use MediaStore copies so the selected originals remain available. Backups store playlist sources and ordered membership in a versioned ZIP. Restore merges playlists and leaves placeholders for missing media when restoring a metadata-only backup.
+Imports use MediaStore copies. Backups store playlist sources and ordered playlist and folder membership in a versioned ZIP. Restore merges collections and records missing-media references when restoring a metadata-only backup.
 
 The historical package ID `com.sahab.downloader` is retained so existing installations can receive signed updates.

@@ -19,6 +19,7 @@ data class MediaRequest(
     val kind: MediaKind,
     val height: Int = 720,
     val audioQuality: String = "0",
+    val socialSessionId: String? = null,
 )
 
 enum class DownloadState { QUEUED, RUNNING, COMPLETE, FAILED, CANCELED }
@@ -46,6 +47,13 @@ data class SavedPlaylist(
     val isLocal: Boolean = false,
 )
 
+internal data class LibraryFolder(val id: Long, val name: String, val fileCount: Int)
+
+internal fun checkedFolderName(name: String): String = name.trim().also {
+    require(it.isNotEmpty()) { "Enter a folder name." }
+    require(it.length <= 4096) { "The folder name is too long." }
+}
+
 private val legacyVideoId = Regex("\\[([a-zA-Z0-9_-]{11})](?: *\\(\\d+\\))?\\.[^.]+$")
 
 internal fun downloadTitle(filename: String): String = filename.substringBeforeLast('.')
@@ -62,7 +70,7 @@ internal fun downloadMime(filename: String): String? = when (filename.substringA
 }
 
 class DownloadStore private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "offline-library.db", null, 4) {
+    SQLiteOpenHelper(app, "offline-library.db", null, 6) {
     private val generation = AtomicLong()
     val revision: Long get() = generation.get()
     private val legacyLock = Any()
@@ -102,7 +110,8 @@ class DownloadStore private constructor(private val app: Context) :
                 mime TEXT,
                 error_details TEXT,
                 queued_at INTEGER NOT NULL DEFAULT 0,
-                queue_hidden INTEGER NOT NULL DEFAULT 0
+                queue_hidden INTEGER NOT NULL DEFAULT 0,
+                social_session TEXT
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX jobs_media_key ON jobs(media_key, kind, state)")
@@ -132,10 +141,11 @@ class DownloadStore private constructor(private val app: Context) :
             )
         """.trimIndent())
         createPlaylistExclusions(db)
+        createLibraryFolders(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..3 && newVersion == 4) {
+        check(oldVersion in 1..5 && newVersion == 6) {
             "Missing offline library migration from $oldVersion to $newVersion"
         }
         if (oldVersion == 1) {
@@ -143,7 +153,9 @@ class DownloadStore private constructor(private val app: Context) :
             db.execSQL("ALTER TABLE playlists ADD COLUMN custom_order INTEGER NOT NULL DEFAULT 0")
         }
         if (oldVersion <= 2) db.execSQL("ALTER TABLE jobs ADD COLUMN queue_hidden INTEGER NOT NULL DEFAULT 0")
-        createPlaylistExclusions(db)
+        if (oldVersion <= 3) createPlaylistExclusions(db)
+        if (oldVersion <= 4) createLibraryFolders(db)
+        db.execSQL("ALTER TABLE jobs ADD COLUMN social_session TEXT")
     }
 
     private fun createPlaylistExclusions(db: SQLiteDatabase) = db.execSQL("""
@@ -153,6 +165,24 @@ class DownloadStore private constructor(private val app: Context) :
             PRIMARY KEY (playlist_id, media_key)
         )
     """.trimIndent())
+
+    private fun createLibraryFolders(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE library_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE
+            )
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TABLE folder_jobs (
+                folder_id INTEGER NOT NULL REFERENCES library_folders(id) ON DELETE CASCADE,
+                job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (folder_id, job_id)
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX folder_jobs_job ON folder_jobs(job_id)")
+    }
 
     fun jobs(): List<DownloadJob> = readJobs("SELECT * FROM jobs ORDER BY id DESC")
 
@@ -187,6 +217,87 @@ class DownloadStore private constructor(private val app: Context) :
         arrayOf(id.toString()),
     ).use { if (it.moveToFirst()) it.getString(0) else null }
 
+    internal fun folders(): List<LibraryFolder> = readableDatabase.rawQuery("""
+        SELECT library_folders.id, library_folders.name, COUNT(jobs.id)
+        FROM library_folders
+        LEFT JOIN folder_jobs ON folder_jobs.folder_id = library_folders.id
+        LEFT JOIN jobs ON jobs.id = folder_jobs.job_id AND jobs.state = 'COMPLETE' AND jobs.uri IS NOT NULL
+        GROUP BY library_folders.id
+        ORDER BY library_folders.name
+    """.trimIndent(), null).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(LibraryFolder(cursor.getLong(0), cursor.getString(1), cursor.getInt(2))) }
+    }
+
+    internal fun folderJobs(folderId: Long): List<DownloadJob> = folderMembers(readableDatabase, folderId, savedOnly = true)
+
+    internal fun createFolder(name: String): Long = transaction { db ->
+        val clean = checkedFolderName(name)
+        require(findFolderId(db, clean) == null) { "A folder with that name already exists." }
+        db.insertOrThrow("library_folders", null, ContentValues().apply { put("name", clean) })
+    }
+
+    internal fun renameFolder(folderId: Long, name: String): Boolean = transaction { db ->
+        val clean = checkedFolderName(name)
+        val existing = findFolderId(db, clean)
+        require(existing == null || existing == folderId) { "A folder with that name already exists." }
+        db.update("library_folders", ContentValues().apply { put("name", clean) }, "id = ?", arrayOf(folderId.toString())) > 0
+    }
+
+    internal fun deleteFolder(folderId: Long): Boolean = transaction { db ->
+        db.delete("library_folders", "id = ?", arrayOf(folderId.toString())) > 0
+    }
+
+    internal fun addFolderJobs(folderId: Long, jobIds: List<Long>): Int =
+        if (jobIds.isEmpty()) 0 else transaction { db -> appendFolderJobs(db, folderId, jobIds, savedOnly = true) }
+
+    internal fun removeFolderJobs(folderId: Long, jobIds: List<Long>): Int {
+        if (jobIds.isEmpty()) return 0
+        return transaction { db ->
+            jobIds.distinct().chunked(400).sumOf { chunk ->
+                val placeholders = List(chunk.size) { "?" }.joinToString()
+                db.delete("folder_jobs", "folder_id = ? AND job_id IN ($placeholders)",
+                    arrayOf(folderId.toString(), *chunk.map(Long::toString).toTypedArray()))
+            }
+        }
+    }
+
+    private fun appendFolderJobs(db: SQLiteDatabase, folderId: Long, jobIds: List<Long>, savedOnly: Boolean): Int {
+        if (jobIds.isEmpty()) return 0
+        var position = db.rawQuery("SELECT COALESCE(MAX(position), -1) + 1 FROM folder_jobs WHERE folder_id = ?",
+            arrayOf(folderId.toString())).use { it.moveToFirst(); it.getLong(0) }
+        val saved = if (savedOnly) "AND state = 'COMPLETE' AND uri IS NOT NULL" else ""
+        return db.compileStatement("""
+            INSERT OR IGNORE INTO folder_jobs (folder_id, job_id, position)
+            SELECT ?, id, ? FROM jobs
+            WHERE id = ? $saved AND EXISTS (SELECT 1 FROM library_folders WHERE id = ?)
+        """.trimIndent()).use { statement ->
+            statement.bindLong(1, folderId)
+            statement.bindLong(4, folderId)
+            var added = 0
+            for (jobId in jobIds.distinct()) {
+                statement.bindLong(2, position)
+                statement.bindLong(3, jobId)
+                if (statement.executeInsert() != -1L) {
+                    position++
+                    added++
+                }
+            }
+            added
+        }
+    }
+
+    private fun folderMembers(db: SQLiteDatabase, folderId: Long, savedOnly: Boolean): List<DownloadJob> {
+        val saved = if (savedOnly) "AND jobs.state = 'COMPLETE' AND jobs.uri IS NOT NULL" else ""
+        return readJobs("""
+            SELECT jobs.* FROM folder_jobs JOIN jobs ON jobs.id = folder_jobs.job_id
+            WHERE folder_jobs.folder_id = ? $saved ORDER BY folder_jobs.position, jobs.id
+        """.trimIndent(), arrayOf(folderId.toString()), db)
+    }
+
+    private fun findFolderId(db: SQLiteDatabase, name: String): Long? = db.rawQuery(
+        "SELECT id FROM library_folders WHERE name = ?", arrayOf(name),
+    ).use { if (it.moveToFirst()) it.getLong(0) else null }
+
     fun queueJobs(): List<DownloadJob> = readJobs("""
         SELECT * FROM jobs WHERE state != 'COMPLETE' AND queue_hidden = 0
         ORDER BY CASE state WHEN 'RUNNING' THEN 0 WHEN 'QUEUED' THEN 1 ELSE 2 END,
@@ -208,11 +319,13 @@ class DownloadStore private constructor(private val app: Context) :
     ).use { it.moveToFirst() }
 
     fun enqueue(request: MediaRequest): Long = transaction { db ->
+        request.validateSocialSession(request.socialSessionId)
         val matches = matching(db, request).filter { it.matchesQuality(request) }
-        matches.firstOrNull { it.state in inFlightStates }?.id ?: matches.firstOrNull(::isMissingArchiveJob)?.let {
-            db.update("jobs", queuedValues("Waiting to download"), "id = ?", arrayOf(it.id.toString()))
-            it.id
-        } ?: db.insertOrThrow("jobs", null, request.values())
+        matches.firstOrNull { it.state in inFlightStates && it.request.socialSessionId == request.socialSessionId }?.id
+            ?: matches.firstOrNull(::isMissingArchiveJob)?.let {
+                db.update("jobs", queuedValues("Waiting to download", request.socialSessionId), "id = ?", arrayOf(it.id.toString()))
+                it.id
+            } ?: db.insertOrThrow("jobs", null, request.values())
     }
 
     fun savePlaylist(url: String, title: String, kind: MediaKind, height: Int, audioQuality: String): Long {
@@ -362,7 +475,14 @@ class DownloadStore private constructor(private val app: Context) :
         return deleted
     }
 
-    fun retry(id: Long) = updateJob(id, "state IN ('FAILED', 'CANCELED')", queuedValues("Waiting to download"))
+    fun retry(id: Long, socialSessionId: String? = null): Boolean = transaction { db ->
+        val args = arrayOf(id.toString())
+        val failed = "id = ? AND state IN ('FAILED', 'CANCELED')"
+        val job = readJobs("SELECT * FROM jobs WHERE $failed", args, db).firstOrNull() ?: return@transaction false
+        job.request.validateSocialSession(socialSessionId)
+        val height = DownloadLinks.retryHeight(job.request)
+        db.update("jobs", queuedValues("Waiting to download", socialSessionId).apply { put("height", height) }, failed, args) == 1
+    }
 
     fun dismissQueueJob(id: Long): Boolean = hideFinishedQueueJobs(id) > 0
 
@@ -416,7 +536,7 @@ class DownloadStore private constructor(private val app: Context) :
                 if (key in excluded) continue
                 val jobs = matching(db, request)
                 val downloaded = jobs.firstOrNull { it.state == DownloadState.COMPLETE && it.uri in availableFiles }
-                val pending = jobs.firstOrNull { it.state in inFlightStates && it.matchesQuality(request) }
+                val pending = jobs.firstOrNull { it.state in inFlightStates && it.request.socialSessionId == null && it.matchesQuality(request) }
                 when {
                     downloaded != null -> { refreshed[key] = downloaded.id; saved++ }
                     pending != null -> { refreshed[key] = pending.id; waiting++ }
@@ -475,7 +595,7 @@ class DownloadStore private constructor(private val app: Context) :
             val key = db.rawQuery("SELECT media_key FROM jobs WHERE id = ?", arrayOf(job.id.toString())).use {
                 check(it.moveToFirst()); it.getString(0)
             }
-            tracks.putIfAbsent(job.id, ArchiveTrack(job.id, job.request, key, if (includeMedia) job.uri else null))
+            tracks.putIfAbsent(job.id, ArchiveTrack(job.id, job.request.copy(socialSessionId = null), key, if (includeMedia) job.uri else null))
             return job.id
         }
         val playlists = db.rawQuery("SELECT * FROM playlists ORDER BY id", null).use { cursor ->
@@ -492,8 +612,16 @@ class DownloadStore private constructor(private val app: Context) :
                 }
             }
         }
+        val folders = db.rawQuery("SELECT id, name FROM library_folders ORDER BY id", null).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val memberIds = folderMembers(db, cursor.getLong(0), savedOnly = false).map { add(it) }
+                    add(ArchiveFolder(cursor.getString(1), memberIds))
+                }
+            }
+        }
         if (includeMedia) savedJobs().forEach { add(it) }
-        ArchiveSnapshot(playlists, tracks.values.toList())
+        ArchiveSnapshot(playlists, tracks.values.toList(), folders)
     }
 
     internal fun restoreArchive(snapshot: ArchiveSnapshot, files: Map<Long, LibraryFile>): Int = transaction { db ->
@@ -531,6 +659,12 @@ class DownloadStore private constructor(private val app: Context) :
             )""".trimIndent(), arrayOf(id, id))
             if (playlist.customOrder) db.execSQL("UPDATE playlists SET custom_order = 1 WHERE id = ?", arrayOf(id))
             restored++
+        }
+        for (folder in snapshot.folders) {
+            val id = findFolderId(db, folder.name) ?: db.insertOrThrow("library_folders", null, ContentValues().apply {
+                put("name", folder.name)
+            })
+            appendFolderJobs(db, id, folder.members.map(remapped::getValue), savedOnly = false)
         }
         restored
     }
@@ -711,12 +845,13 @@ class DownloadStore private constructor(private val app: Context) :
         put("height", height)
         put("audio_quality", audioQuality)
         put("queued_at", System.currentTimeMillis())
+        put("social_session", socialSessionId)
     }
 
     private fun Cursor.job() = DownloadJob(
         getLong(getColumnIndexOrThrow("id")),
         MediaRequest(string("url").orEmpty(), string("title").orEmpty(), MediaKind.valueOf(string("kind").orEmpty()),
-            int("height"), string("audio_quality").orEmpty()),
+            int("height"), string("audio_quality").orEmpty(), string("social_session")),
         DownloadState.valueOf(string("state").orEmpty()), int("progress"), string("message").orEmpty(),
         string("uri"), string("mime"), string("error_details"),
     )
@@ -739,9 +874,10 @@ class DownloadStore private constructor(private val app: Context) :
 
     private fun mediaKey(url: String) = YouTubeLink.videoId(url)?.let { "youtube:$it" } ?: url
 
-    private fun queuedValues(message: String) = resultValues(DownloadState.QUEUED, message).apply {
+    private fun queuedValues(message: String, socialSessionId: String? = null) = resultValues(DownloadState.QUEUED, message).apply {
         put("queued_at", System.currentTimeMillis())
         put("queue_hidden", 0)
+        put("social_session", socialSessionId)
     }
 
     private fun resultValues(state: DownloadState, message: String, progress: Int = -1) = ContentValues().apply {
@@ -751,6 +887,14 @@ class DownloadStore private constructor(private val app: Context) :
         putNull("uri")
         putNull("mime")
         putNull("error_details")
+        if (state !in inFlightStates) putNull("social_session")
+    }
+
+    private fun MediaRequest.validateSocialSession(id: String?) {
+        if (id == null) return
+        require(kind == MediaKind.VIDEO && SocialCookies.isSessionId(id) && SocialCookiePlatform.forUrl(url) != null) {
+            "Choose a supported HTTPS social video link to use a browser session."
+        }
     }
 }
 

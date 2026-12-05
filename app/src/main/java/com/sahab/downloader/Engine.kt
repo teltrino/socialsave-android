@@ -132,9 +132,22 @@ object Engine {
 
     fun version(context: Context): String = context.getSharedPreferences("engine", Context.MODE_PRIVATE).getString("version", "Preparing…").orEmpty()
 
-    fun request(context: Context, link: String, recovery: Boolean = false, playlist: Boolean = false) = YoutubeDLRequest(link).apply {
+    fun request(
+        context: Context,
+        link: String,
+        recovery: Boolean = false,
+        playlist: Boolean = false,
+        cookieFile: File? = null,
+    ) = YoutubeDLRequest(link).apply {
         addOption(if (playlist) "--yes-playlist" else "--no-playlist")
-        addOption("--cache-dir", File(context.cacheDir, "yt-dlp").absolutePath)
+        if (cookieFile == null) {
+            addOption("--cache-dir", File(context.cacheDir, "yt-dlp").absolutePath)
+            addOption("--remote-components", "ejs:github")
+        } else {
+            addOption("--ignore-config")
+            addOption("--no-cache-dir")
+            addOption("--cookies", cookieFile.absolutePath)
+        }
         addOption("--socket-timeout", "60")
         addOption("--retries", "3")
         addOption("--fragment-retries", "3")
@@ -143,7 +156,6 @@ object Engine {
         addOption("--retry-sleep", "fragment:exp=1:4")
         addOption("--retry-sleep", "extractor:exp=1:4")
         addOption("--abort-on-unavailable-fragments")
-        addOption("--remote-components", "ejs:github")
         addOption("--color", "never")
         if (recovery) addOption("--force-ipv4")
     }

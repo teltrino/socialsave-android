@@ -1,6 +1,7 @@
 package com.sahab.downloader
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -266,9 +267,19 @@ internal class NowPlayingPanel(
         val menu = GlyphButton(PlayerGlyph.MORE, TEXT, "Playback actions") { }
         menu.view.setOnClickListener { anchor ->
             PopupMenu(ContextThemeWrapper(activity, android.R.style.Theme_Material), anchor).apply {
-                this.menu.add("Stop playback")
-                setOnMenuItemClickListener {
-                    perform { PlaybackService.stop(activity) }
+                val speed = PlaybackService.state?.speedPercent ?: 100
+                this.menu.add(0, 1, 0, "Playback speed · ${playbackRateLabel(speed)}")
+                this.menu.add(0, 2, 1, "Stop playback")
+                setOnMenuItemClickListener { item ->
+                    when (item.itemId) {
+                        1 -> AlertDialog.Builder(ContextThemeWrapper(activity, android.R.style.Theme_Material))
+                            .setTitle("Playback speed")
+                            .setSingleChoiceItems(playbackRates.map(::playbackRateLabel).toTypedArray(), playbackRates.indexOf(speed)) { dialog, index ->
+                                dialog.dismiss()
+                                perform { PlaybackService.setSpeed(activity, playbackRates[index]) }
+                            }.setNegativeButton("Cancel", null).show()
+                        2 -> perform { PlaybackService.stop(activity) }
+                    }
                     true
                 }
                 show()

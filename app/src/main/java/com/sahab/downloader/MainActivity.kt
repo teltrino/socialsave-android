@@ -52,10 +52,12 @@ import java.util.concurrent.Future
 
 class MainActivity : Activity() {
     private enum class Page(val label: String, val icon: Int) {
-        DOWNLOAD("Download", R.drawable.ic_tab_download),
+        DOWNLOAD("YouTube", R.drawable.ic_tab_download),
         PLAYLISTS("Playlists", R.drawable.ic_tab_playlists),
         QUEUE("Queue", R.drawable.ic_tab_queue),
         LIBRARY("Library", R.drawable.ic_tab_library),
+        SOCIAL("Social", R.drawable.ic_tab_social),
+        FOLDERS("Folders", R.drawable.ic_tab_library),
     }
 
     private enum class QueueFilter(val label: String) {
@@ -66,6 +68,7 @@ class MainActivity : Activity() {
     private val bookmarks by lazy { PlaybackBookmarks(applicationContext) }
     private val files by lazy { LibraryMedia(applicationContext) }
     private val archives by lazy { PlaylistArchive(applicationContext) }
+    private val socialCookies by lazy { SocialCookies(applicationContext) }
     private val displayTypeface by lazy { resources.getFont(R.font.tellawy_display) }
     private val handler = Handler(Looper.getMainLooper())
     private val inspector = Executors.newSingleThreadExecutor()
@@ -80,7 +83,11 @@ class MainActivity : Activity() {
 
     private var page = Page.DOWNLOAD
     private var playlistId: Long? = null
+    private var folderId: Long? = null
+    private val selectedFiles = linkedSetOf<Long>()
     private var draft = ""
+    private var socialDraft = ""
+    private var pendingCookiePlatform: SocialCookiePlatform? = null
     private var format = MediaKind.VIDEO
     private var videoIndex = 0
     private var audioIndex = 0
@@ -96,17 +103,20 @@ class MainActivity : Activity() {
     private lateinit var nav: LinearLayout
     private val nowPlaying by lazy { NowPlayingPanel(this, ::showPlaylistOrder) }
     private var downloader: DownloadViews? = null
+    private var socialLink: EditText? = null
+    private var refreshSocialSession: (() -> Unit)? = null
     private var list: ListViews? = null
     private var libraryProgress: AlertDialog? = null
 
     private data class DownloadViews(
         val link: EditText, val preview: LinearLayout, val art: ImageView, val title: TextView, val metadata: TextView,
-        val details: Button, val output: View, val download: Button,
+        val details: Button, val output: View, val download: Button, val playlist: Button,
     )
 
     private data class ListViews(
         val title: TextView, val summary: TextView, val action: Button?, val play: View?, val options: View?,
         val adapter: Rows, val items: ListView, val resume: Button?,
+        val selection: LinearLayout?, val selectionCount: TextView?, val selectionAll: Button?, val regularActions: View?,
     )
 
     private val refresh = object : Runnable {
@@ -122,7 +132,13 @@ class MainActivity : Activity() {
         savedInstanceState?.let {
             page = Page.entries.getOrElse(it.getInt("page")) { Page.DOWNLOAD }
             playlistId = it.getLong("playlist", -1).takeIf { id -> id >= 0 }
+            folderId = it.getLong("folder", -1).takeIf { id -> id >= 0 }
+            it.getLongArray("selectedFiles")?.forEach(selectedFiles::add)
             draft = it.getString("draft").orEmpty()
+            socialDraft = it.getString("socialDraft").orEmpty()
+            pendingCookiePlatform = it.getString("cookiePlatform")?.let { name ->
+                SocialCookiePlatform.entries.firstOrNull { platform -> platform.name == name }
+            }
             format = MediaKind.entries.getOrElse(it.getInt("format")) { MediaKind.VIDEO }
             videoIndex = it.getInt("video")
             audioIndex = it.getInt("audio")
@@ -187,25 +203,36 @@ class MainActivity : Activity() {
     }
 
     private fun navigate(destination: Page) {
-        if (destination == page && playlistId == null) return
+        if (destination == page && playlistId == null && folderId == null && selectedFiles.isEmpty()) return
         hideKeyboard()
         playlistId = null
+        folderId = null
+        selectedFiles.clear()
         show(destination)
     }
 
     private fun show(destination: Page) {
+        if (destination != Page.DOWNLOAD && downloader != null) cancelPreview()
+        if (destination != page) {
+            selectedFiles.clear()
+            if (destination != Page.FOLDERS) folderId = null
+            if (destination != Page.PLAYLISTS) playlistId = null
+        }
         page = destination
         body.removeAllViews()
         downloader = null
+        socialLink = null
+        refreshSocialSession = null
         list = null
         val screen = when (page) {
             Page.DOWNLOAD -> downloadScreen()
-            Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY -> listScreen()
+            Page.SOCIAL -> socialScreen()
+            Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY, Page.FOLDERS -> listScreen()
         }
         body.addView(screen, FrameLayout.LayoutParams(-1, -1))
         nav.removeAllViews()
-        Page.entries.forEach { tab ->
-            val selected = tab == page
+        listOf(Page.DOWNLOAD, Page.SOCIAL, Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY).forEach { tab ->
+            val selected = tab == page || (tab == Page.LIBRARY && page == Page.FOLDERS)
             val tint = if (selected) ACCENT else MUTED
             nav.addView(column().apply {
                 gravity = Gravity.CENTER
@@ -232,29 +259,11 @@ class MainActivity : Activity() {
 
     private fun downloadScreen(): ScrollView {
         val content = column().apply { setPadding(dp(24), dp(25), dp(24), dp(28)) }
-        content.addView(heading("Save a link"))
+        content.addView(heading("Save from YouTube"))
         content.gap(6)
         content.addView(text("Keep a video or audio file for offline use.", 15, MUTED))
         content.gap(25)
-        content.addView(text("Media link", 15, strong = true))
-        content.gap(8)
-        val link = input("https://", draft, url = true).apply {
-            background = null
-            setPadding(dp(2), dp(10), dp(2), dp(10))
-            contentDescription = "Media link"
-        }
-        content.addView(row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape(SURFACE, 12, BORDER)
-            setPadding(dp(8), 0, dp(4), 0)
-            addView(TellawyGlyph(this@MainActivity, TellawySymbol.LINK, MUTED),
-                LinearLayout.LayoutParams(dp(34), dp(48)))
-            addView(link, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(quietButton("Paste") {
-                val shared = Engine.link(clipboardText())
-                if (shared == null) toast("No media link in your clipboard") else link.setText(shared)
-            })
-        })
+        val link = addLinkField(content, "Media link", draft)
         val title = text("", 17, strong = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         val metadata = text("", 14, MUTED).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END }
         val details = quietButton("View details") { showDetails("Preview error", previewError.orEmpty(), copy = true) }
@@ -303,8 +312,9 @@ class MainActivity : Activity() {
         val download = button("Download", primary = true) { queueSingle() }
         content.addView(download)
         content.gap(8)
-        content.addView(button("Set up new playlist") { showPlaylistForm(draft) })
-        downloader = DownloadViews(link, previewBox, artwork, title, metadata, details, output, download)
+        val playlist = button("Set up new playlist") { showPlaylistForm(draft) }
+        content.addView(playlist)
+        downloader = DownloadViews(link, previewBox, artwork, title, metadata, details, output, download, playlist)
         link.changed { draft = it; schedulePreview() }
         schedulePreview()
         return ScrollView(this).apply {
@@ -313,6 +323,102 @@ class MainActivity : Activity() {
             addView(content)
             requestFocus()
         }
+    }
+
+    private fun socialScreen(): ScrollView {
+        val content = column().apply { setPadding(dp(24), dp(25), dp(24), dp(28)) }
+        content.addView(heading("Save a social video"))
+        content.gap(6)
+        content.addView(text("Paste a video link from Facebook, Instagram, TikTok, or X.", 15, MUTED))
+        content.gap(25)
+        val link = addLinkField(content, "Social video link", socialDraft)
+        socialLink = link
+        content.gap(16)
+        val download = button("Download MP4", primary = true) {
+            val url = Engine.link(socialDraft) ?: return@button
+            if (DownloadLinks.isYouTube(url)) showLink(Page.DOWNLOAD, url)
+            else enqueueSingle(DownloadLinks.socialVideo(url))
+        }
+        content.addView(download)
+        val useSession = button("Download with session") {
+            val url = Engine.link(socialDraft) ?: return@button
+            val platform = SocialCookiePlatform.forUrl(url) ?: return@button
+            val sessionId = socialCookies.sessionId(platform)
+            if (sessionId == null) {
+                toast("Import a session for ${platform.label} first")
+                refreshSocialSession?.invoke()
+                return@button
+            }
+            enqueueSingle(DownloadLinks.socialVideo(url).copy(socialSessionId = sessionId))
+        }
+        content.addView(useSession, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(quietButton("Browser cookies") { showCookiePlatforms() }, LinearLayout.LayoutParams(-2, -2))
+        fun updateAction() {
+            val url = Engine.link(socialDraft)
+            download.isEnabled = url != null
+            download.text = if (url != null && DownloadLinks.isYouTube(url)) "Open YouTube tab" else "Download MP4"
+            val platform = url?.let(SocialCookiePlatform::forUrl)
+            val available = platform != null && socialCookies.sessionId(platform) != null
+            useSession.visibility = if (available) View.VISIBLE else View.GONE
+            if (platform != null) useSession.text = "Download with ${platform.label} session"
+        }
+        link.changed { socialDraft = it; updateAction() }
+        refreshSocialSession = ::updateAction
+        updateAction()
+        return ScrollView(this).apply {
+            isFillViewport = true
+            isFocusableInTouchMode = true
+            addView(content)
+            requestFocus()
+        }
+    }
+
+    private fun showCookiePlatforms() {
+        val platforms = SocialCookiePlatform.entries
+        val options = platforms.map { platform ->
+            if (socialCookies.sessionId(platform) == null) platform.label else "${platform.label} · Session saved"
+        }
+        AlertDialog.Builder(this).setTitle("Browser cookies")
+            .setItems(options.toTypedArray()) { _, index -> showCookieSettings(platforms[index]) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showCookieSettings(platform: SocialCookiePlatform) {
+        val dialog = AlertDialog.Builder(this).setTitle("${platform.label} session")
+            .setMessage("Import a Netscape cookies file from your own browser session. Tellawy keeps the ${platform.label} cookies on this device and uses them when you choose a session download.")
+            .setNegativeButton("Close", null).setPositiveButton("Import file") { _, _ ->
+                pendingCookiePlatform = platform
+                pickDocument(PICK_SOCIAL_COOKIES, Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*" })
+            }
+        if (socialCookies.sessionId(platform) != null) dialog.setNeutralButton("Remove session") { _, _ ->
+            libraryWork("Removing session…", { socialCookies.removeSession(platform) }) {
+                refreshSocialSession?.invoke()
+                toast("${platform.label} session removed")
+            }
+        }
+        dialog.show()
+    }
+
+    private fun addLinkField(content: LinearLayout, label: String, value: String): EditText {
+        content.addView(text(label, 15, strong = true))
+        content.gap(8)
+        val link = input("https://", value, url = true).apply {
+            background = null
+            setPadding(dp(2), dp(10), dp(2), dp(10))
+            contentDescription = label
+        }
+        content.addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(SURFACE, 12, BORDER)
+            setPadding(dp(8), 0, dp(4), 0)
+            addView(TellawyGlyph(this@MainActivity, TellawySymbol.LINK, MUTED), LinearLayout.LayoutParams(dp(34), dp(48)))
+            addView(link, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(quietButton("Paste") {
+                val shared = Engine.link(clipboardText())
+                if (shared == null) toast("No media link in your clipboard") else link.setText(shared)
+            })
+        })
+        return link
     }
 
     private fun schedulePreview() {
@@ -326,7 +432,7 @@ class MainActivity : Activity() {
         preview = null
         previewArtwork = null
         previewError = null
-        if (link != null && !playlistOnly(link)) {
+        if (link != null && !playlistOnly(link) && !DownloadLinks.isSocial(link)) {
             previewLoading = true
             val token = generation
             val task = Runnable {
@@ -371,9 +477,10 @@ class MainActivity : Activity() {
         val views = downloader ?: return
         val link = Engine.link(draft)
         val directPlaylist = link != null && playlistOnly(link)
+        val social = link != null && DownloadLinks.isSocial(link)
         val info = preview
         val error = previewError
-        views.preview.visibility = if (link == null || directPlaylist) View.GONE else View.VISIBLE
+        views.preview.visibility = if (link == null || directPlaylist || social) View.GONE else View.VISIBLE
         if (previewArtwork == null) {
             views.art.setImageDrawable(null)
             views.art.visibility = View.GONE
@@ -381,11 +488,16 @@ class MainActivity : Activity() {
             views.art.setImageBitmap(previewArtwork)
             views.art.visibility = View.VISIBLE
         }
-        views.output.visibility = if (directPlaylist) View.GONE else View.VISIBLE
+        views.output.visibility = if (directPlaylist || social) View.GONE else View.VISIBLE
+        views.playlist.visibility = if (social) View.GONE else View.VISIBLE
         views.details.visibility = if (error == null) View.GONE else View.VISIBLE
         views.download.visibility = if (directPlaylist) View.GONE else View.VISIBLE
         views.download.isEnabled = link != null
-        views.download.text = if (format == MediaKind.AUDIO) "Download MP3" else "Download MP4"
+        views.download.text = when {
+            social -> "Open Social tab"
+            format == MediaKind.AUDIO -> "Download MP3"
+            else -> "Download MP4"
+        }
         views.title.text = when {
             previewLoading -> "Loading link preview…"
             info != null -> info.title
@@ -405,14 +517,22 @@ class MainActivity : Activity() {
 
     private fun queueSingle() {
         val link = Engine.link(draft) ?: return
+        if (DownloadLinks.isSocial(link)) {
+            showLink(Page.SOCIAL, link)
+            return
+        }
         if (playlistOnly(link)) {
             showPlaylistForm(link)
             return
         }
         val title = preview?.title?.takeIf { resultUrl == link }.orEmpty()
         cancelPreview()
+        enqueueSingle(MediaRequest(link, title, format, DownloadSettings.height(videoIndex), DownloadSettings.audioQuality(audioIndex)))
+    }
+
+    private fun enqueueSingle(request: MediaRequest) {
         if (editStore {
-                store.enqueue(MediaRequest(link, title, format, DownloadSettings.height(videoIndex), DownloadSettings.audioQuality(audioIndex)))
+                store.enqueue(request)
                 startQueue()
             }) {
             queueFilter = QueueFilter.ALL
@@ -426,15 +546,22 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = true
         }
         val selected = playlistId
+        val folder = folderId
         if (page == Page.PLAYLISTS && selected != null) {
             view.addView(quietButton("‹   Playlists") { playlistId = null; show(Page.PLAYLISTS) },
                 LinearLayout.LayoutParams(-2, -2))
+        }
+        if (page == Page.FOLDERS) {
+            view.addView(quietButton(if (folder == null) "‹   Library" else "‹   Folders") {
+                if (folder == null) navigate(Page.LIBRARY) else navigate(Page.FOLDERS)
+            }, LinearLayout.LayoutParams(-2, -2))
         }
         val title = heading(when (page) {
             Page.PLAYLISTS -> if (selected == null) "Playlists" else ""
             Page.QUEUE -> "Queue"
             Page.LIBRARY -> "Library"
-            Page.DOWNLOAD -> error("Download uses its own screen")
+            Page.FOLDERS -> if (folder == null) "Folders" else ""
+            Page.DOWNLOAD, Page.SOCIAL -> error("Link entry uses its own screen")
         })
         val options = when (page) {
             Page.PLAYLISTS -> if (selected == null) {
@@ -446,21 +573,28 @@ class MainActivity : Activity() {
             Page.LIBRARY -> iconControl(TellawySymbol.MORE, "Library options") { anchor ->
                 showActions(anchor, listOf(
                     "Manage storage" to ::showLibraryStorage,
+                    "Back up library" to ::chooseBackup,
+                    "Restore backup" to ::chooseRestore,
                     "Open Android Downloads" to ::openAndroidDownloads,
                 ))
             }
-            Page.DOWNLOAD -> null
+            Page.FOLDERS -> if (folder == null) {
+                iconControl(TellawySymbol.ADD, "Create folder", filled = true) { folderForm() }
+            } else iconControl(TellawySymbol.MORE, "Folder options") { anchor ->
+                store.folders().firstOrNull { it.id == folder }?.let { showFolderActions(it, anchor) }
+            }
+            Page.DOWNLOAD, Page.SOCIAL -> null
         }
         view.addView(row().apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-            if (page == Page.PLAYLISTS && selected == null) addView(iconControl(TellawySymbol.MORE, "Playlist backup options") { anchor ->
-                showActions(anchor, listOf("Back up playlists" to ::chooseBackup, "Restore backup" to ::chooseRestore))
+            if (page == Page.PLAYLISTS && selected == null) addView(iconControl(TellawySymbol.MORE, "Library backup options") { anchor ->
+                showActions(anchor, listOf("Back up library" to ::chooseBackup, "Restore backup" to ::chooseRestore))
             })
             if (options != null) addView(options)
         })
         val summary = text("", 14, MUTED)
-        if (page == Page.QUEUE || selected != null) {
+        if (page == Page.QUEUE || selected != null || folder != null) {
             view.gap(3)
             view.addView(summary)
         }
@@ -486,31 +620,60 @@ class MainActivity : Activity() {
         val action = when {
             page == Page.QUEUE -> quietButton("Resume queue") { editStore { startQueue() } }
             page == Page.LIBRARY -> quietButton("Import files", tap = ::chooseImport)
+            folder != null -> quietButton("Add files") { showAddFolderFiles(folder) }
             selected != null -> quietButton("Add files") {
                 val playlist = store.playlists().firstOrNull { it.id == selected } ?: return@quietButton
                 if (playlist.isLocal) showAddFiles(playlist) else syncPlaylist(selected)
             }
             else -> null
         }
-        val play = if (selected != null || page == Page.LIBRARY) {
+        val play = if (selected != null || folder != null || page == Page.LIBRARY) {
             quietButton("▶   Play all") {
-                val tracks = audioTracks(if (selected != null) store.playlistJobs(selected) else libraryJobs())
-                tracks.firstOrNull()?.let { playFile(it, tracks, selected) }
+                val jobs = when {
+                    selected != null -> store.playlistJobs(selected)
+                    folder != null -> store.folderJobs(folder)
+                    else -> libraryJobs()
+                }
+                val tracks = audioTracks(jobs)
+                (tracks.firstOrNull() ?: jobs.firstOrNull(::isReady))?.let { playFile(it, tracks, selected) }
             }
         } else null
-        if (play != null || action != null) {
-            view.addView(row().apply {
+        val regularActions = if (play != null || action != null) {
+            row().apply {
                 gravity = Gravity.CENTER_VERTICAL
-                if (play != null) addView(play)
-                if (action != null) addView(action)
-            })
-        }
+                if (page == Page.LIBRARY) {
+                    listOfNotNull(play, action, quietButton("Folders") { navigate(Page.FOLDERS) }).forEach {
+                        addView(it, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                } else {
+                    if (play != null) addView(play)
+                    if (action != null) addView(action)
+                }
+            }.also(view::addView)
+        } else null
         val resume = if (page == Page.LIBRARY) quietButton("Continue playback") {
             val job = store.savedJob(bookmarks.latest()) ?: return@quietButton
             playFile(job, audioTracks(store.savedJobs()))
         }.apply {
             visibility = View.GONE
             view.addView(this, LinearLayout.LayoutParams(-2, -2))
+        } else null
+        val selectionCount = text("", 15, strong = true)
+        val selectionAll = quietButton("Select all") {
+            val candidates = list?.adapter?.selectableFiles().orEmpty()
+            selectedFiles.addAll(candidates.map(DownloadJob::id))
+            refreshList(force = true)
+        }
+        val selection = if (page == Page.LIBRARY || folder != null || selected != null) row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(50)
+            background = shape(CONTROL, 10)
+            addView(iconControl(TellawySymbol.CLOSE, "Clear selection") { clearSelection() })
+            addView(selectionCount, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(selectionAll)
+            addView(iconControl(TellawySymbol.MORE, "Selected file actions", tap = ::showSelectionActions))
+            visibility = View.GONE
+            view.addView(this)
         } else null
         view.gap(7)
         val adapter = Rows()
@@ -522,7 +685,8 @@ class MainActivity : Activity() {
             this.adapter = adapter
         }
         view.addView(items, LinearLayout.LayoutParams(-1, 0, 1f))
-        list = ListViews(title, summary, action, play, options, adapter, items, resume)
+        list = ListViews(title, summary, action, play, options, adapter, items, resume,
+            selection, selectionCount, selectionAll, regularActions)
         view.requestFocus()
         return view
     }
@@ -655,9 +819,40 @@ class MainActivity : Activity() {
                     }, "Saved downloads appear here."))
                 }
             }
-            Page.DOWNLOAD -> emptyList()
+            Page.FOLDERS -> {
+                val id = folderId
+                if (id == null) store.folders().map(Row::Folder).ifEmpty {
+                    listOf(Row.Empty("No folders yet", "Create a folder to group audio and video from your library."))
+                } else {
+                    val folder = store.folders().firstOrNull { it.id == id }
+                    if (folder == null) {
+                        navigate(Page.FOLDERS)
+                        return
+                    }
+                    val jobs = store.folderJobs(id)
+                    playableTracks = audioTracks(jobs)
+                    views.title.text = folder.name
+                    views.summary.text = if (jobs.size == 1) "1 file" else "${jobs.size} files"
+                    views.play?.visibility = if (jobs.isEmpty()) View.GONE else View.VISIBLE
+                    jobs.map(Row::Media).ifEmpty {
+                        listOf(Row.Empty("This folder is empty", "Add audio or video from your library."))
+                    }
+                }
+            }
+            Page.DOWNLOAD, Page.SOCIAL -> emptyList()
         }
-        views.adapter.submit(rows, playableTracks, displayedPlaylist, force)
+        val selectable = rows.mapNotNull { (it as? Row.Media)?.item?.takeIf(::isReady)?.id }
+        val changed = selectedFiles.retainAll(selectable.toSet())
+        val selecting = selectedFiles.isNotEmpty()
+        views.selection?.visibility = if (selecting) View.VISIBLE else View.GONE
+        views.selectionCount?.text = "${selectedFiles.size} selected"
+        views.selectionAll?.apply {
+            isEnabled = selectedFiles.size < selectable.size
+            alpha = if (isEnabled) 1f else .5f
+        }
+        views.regularActions?.visibility = if (selecting) View.GONE else View.VISIBLE
+        if (selecting) views.resume?.visibility = View.GONE
+        views.adapter.submit(rows, playableTracks, displayedPlaylist, force || changed)
     }
 
     private fun libraryJobs() = store.savedJobs().filter {
@@ -667,10 +862,13 @@ class MainActivity : Activity() {
 
     private fun isQueueHistory(job: DownloadJob) = job.state == DownloadState.FAILED || job.state == DownloadState.CANCELED
 
+    private fun isReady(job: DownloadJob) = job.state == DownloadState.COMPLETE && job.uri != null
+
     private fun audioTracks(jobs: List<DownloadJob>) =
         jobs.filter { it.state == DownloadState.COMPLETE && it.request.kind == MediaKind.AUDIO && it.uri != null }
 
     private sealed interface Row {
+        data class Folder(val item: LibraryFolder) : Row
         data class Playlist(val item: SavedPlaylist) : Row
         data class Media(val item: DownloadJob) : Row
         data class Empty(val title: String, val message: String) : Row
@@ -691,8 +889,10 @@ class MainActivity : Activity() {
         }
 
         override fun getCount() = data.size
+        fun selectableFiles() = data.mapNotNull { (it as? Row.Media)?.item?.takeIf(::isReady) }
         override fun getItem(position: Int) = data[position]
         override fun getItemId(position: Int) = when (val row = data[position]) {
+            is Row.Folder -> row.item.id
             is Row.Playlist -> row.item.id
             is Row.Media -> row.item.id
             is Row.Empty -> -2L
@@ -702,6 +902,7 @@ class MainActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val wrapper = (convertView as? FrameLayout ?: FrameLayout(this@MainActivity)).apply { removeAllViews() }
             val view = when (val row = data[position]) {
+                is Row.Folder -> folderRow(row.item)
                 is Row.Playlist -> playlistRow(row.item)
                 is Row.Media -> jobRow(row.item, playableTracks, playlist)
                 is Row.Empty -> emptyState(row.title, row.message)
@@ -729,8 +930,24 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun folderRow(folder: LibraryFolder): View = mediaRow(
+        title = folder.name,
+        caption = if (folder.fileCount == 1) "1 file" else "${folder.fileCount} files",
+        media = TellawySymbol.FOLDER,
+        color = ACCENT,
+        tile = ACTIVE,
+        primary = {
+            selectedFiles.clear()
+            folderId = folder.id
+            show(Page.FOLDERS)
+        },
+        options = { showFolderActions(folder, it) },
+    )
+
     private fun jobRow(job: DownloadJob, tracks: List<DownloadJob>, playlist: SavedPlaylist?): View {
-        val ready = job.state == DownloadState.COMPLETE && job.uri != null
+        val ready = isReady(job)
+        val choosing = ready && selectedFiles.isNotEmpty()
+        val selected = job.id in selectedFiles
         val audio = job.request.kind == MediaKind.AUDIO
         val format = when (job.mimeType) {
             null -> if (audio) "MP3" else "MP4"
@@ -752,7 +969,8 @@ class MainActivity : Activity() {
             DownloadState.CANCELED -> "Canceled"
         }
         val actions: (View) -> Unit = { anchor ->
-            if (ready) showFileActions(job, playlist, anchor)
+            if (choosing) toggleSelection(job.id)
+            else if (ready) showFileActions(job, playlist, anchor)
             else showJobActions(job, playlist, anchor)
         }
         return mediaRow(
@@ -763,8 +981,12 @@ class MainActivity : Activity() {
             tile = if (audio) ACTIVE else VIDEO_TINT,
             captionColor = if (job.state == DownloadState.FAILED) ACCENT else MUTED,
             transfer = job.progress.takeIf { job.state == DownloadState.RUNNING },
+            choosing = choosing,
+            selected = selected,
+            onHold = if (ready) ({ toggleSelection(job.id) }) else null,
             primary = { anchor ->
-                if (ready) playFile(job, tracks, playlist?.id)
+                if (choosing) toggleSelection(job.id)
+                else if (ready) playFile(job, tracks, playlist?.id)
                 else actions(anchor)
             },
             options = actions,
@@ -779,19 +1001,33 @@ class MainActivity : Activity() {
         tile: Int,
         captionColor: Int = MUTED,
         transfer: Int? = null,
+        choosing: Boolean = false,
+        selected: Boolean = false,
+        onHold: (() -> Unit)? = null,
         primary: (View) -> Unit,
         options: (View) -> Unit,
     ): View = column().apply {
-        val more = iconControl(TellawySymbol.MORE, "Options for $title", tap = options)
+        val more = when {
+            selected -> iconControl(TellawySymbol.CHECK, "Deselect $title", filled = true, tap = options)
+            choosing -> iconControl(TellawySymbol.ADD, "Select $title", tap = options)
+            else -> iconControl(TellawySymbol.MORE, "Options for $title", tap = options)
+        }
         addView(row().apply {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68)
             setPadding(0, dp(8), 0, dp(8))
-            background = ripple(BG, 9)
+            background = ripple(if (selected) ACTIVE else BG, 9)
             isFocusable = true
+            isSelected = selected
+            if (onHold != null) accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Select file"))
+                }
+            }
             setOnClickListener { primary(more) }
             setOnLongClickListener {
-                options(more)
+                if (onHold == null) options(more) else onHold()
                 true
             }
             addView(TellawyGlyph(this@MainActivity, media, color, 22).apply {
@@ -828,6 +1064,7 @@ class MainActivity : Activity() {
         val symbol = when (page) {
             Page.QUEUE -> TellawySymbol.CHECK
             Page.PLAYLISTS -> TellawySymbol.AUDIO
+            Page.FOLDERS -> TellawySymbol.FOLDER
             else -> if (libraryQuery.isBlank()) TellawySymbol.FOLDER else TellawySymbol.SEARCH
         }
         addView(TellawyGlyph(this@MainActivity, symbol, ACCENT, 25).apply {
@@ -853,19 +1090,19 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun showLocalPlaylistForm(firstFile: DownloadJob? = null) {
+    private fun showLocalPlaylistForm(initialFiles: List<DownloadJob> = emptyList()) {
         hideKeyboard()
         val name = input("Playlist name", "")
-        var kind = firstFile?.request?.kind ?: MediaKind.AUDIO
+        var kind = initialFiles.firstOrNull()?.request?.kind ?: MediaKind.AUDIO
         val fields = column().apply {
             setPadding(dp(20), dp(10), dp(20), dp(12))
             addView(name)
-            if (firstFile == null) {
+            if (initialFiles.isEmpty()) {
                 gap(10)
                 addView(formatPicker(kind, MediaKind.AUDIO, showFormat = false) { kind = it })
             } else {
                 gap(10)
-                addView(text(jobTitle(firstFile), 14, MUTED))
+                addView(text(initialFiles.singleOrNull()?.let(::jobTitle) ?: "${initialFiles.size} files", 14, MUTED))
             }
         }
         val dialog = AlertDialog.Builder(this).setTitle("New offline playlist")
@@ -880,13 +1117,14 @@ class MainActivity : Activity() {
                 }
                 val saved = editStore {
                     val id = store.createLocalPlaylist(title, kind)
-                    if (firstFile != null) store.addPlaylistJobs(id, listOf(firstFile.id))
+                    if (initialFiles.isNotEmpty()) store.addPlaylistJobs(id, initialFiles.map(DownloadJob::id))
                     playlistId = id
                 }
                 if (saved) {
                     dialog.dismiss()
+                    selectedFiles.clear()
                     show(Page.PLAYLISTS)
-                    if (firstFile == null) store.playlists().firstOrNull { it.id == playlistId }?.let(::showAddFiles)
+                    if (initialFiles.isEmpty()) store.playlists().firstOrNull { it.id == playlistId }?.let(::showAddFiles)
                 }
             }
         }
@@ -929,20 +1167,147 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun addFileToPlaylist(job: DownloadJob) {
-        val targets = store.playlists().filter { it.isLocal && it.kind == job.request.kind }
+    private fun addFilesToPlaylist(jobs: List<DownloadJob>) {
+        val kind = jobs.firstOrNull()?.request?.kind ?: return
+        val targets = store.playlists().filter { it.isLocal && it.kind == kind }
         val choices = targets.map(::playlistTitle) + "New offline playlist…"
         AlertDialog.Builder(this).setTitle("Add to playlist").setItems(choices.toTypedArray()) { _, index ->
             val playlist = targets.getOrNull(index)
-            if (playlist == null) showLocalPlaylistForm(job)
+            if (playlist == null) showLocalPlaylistForm(jobs)
             else editStore {
-                val added = store.addPlaylistJobs(playlist.id, listOf(job.id))
+                val added = store.addPlaylistJobs(playlist.id, jobs.map(DownloadJob::id))
                 if (added > 0) {
                     playlistChanged(playlist.id)
-                    toast("Added to ${playlistTitle(playlist)}")
-                } else toast("File is already in this playlist")
+                    clearSelection()
+                    toast("$added added to ${playlistTitle(playlist)}")
+                } else toast("These files are already in this playlist")
             }
         }.show()
+    }
+
+    private fun folderForm(folder: LibraryFolder? = null, initialFiles: List<Long> = emptyList()) {
+        val name = input("Folder name", folder?.name.orEmpty())
+        val content = column().apply {
+            setPadding(dp(20), dp(10), dp(20), dp(12))
+            addView(name)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(if (folder == null) "New folder" else "Rename folder")
+            .setView(content).setNegativeButton("Cancel", null)
+            .setPositiveButton(if (folder == null) "Create" else "Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val title = name.text.toString().trim()
+                try {
+                    if (folder != null) check(store.renameFolder(folder.id, title)) { "This folder is no longer available" }
+                    else {
+                        val id = store.createFolder(title)
+                        if (initialFiles.isEmpty()) {
+                            folderId = id
+                            show(Page.FOLDERS)
+                        } else addToFolder(id, title, initialFiles)
+                    }
+                    dialog.dismiss()
+                    refreshList(force = true)
+                } catch (error: Exception) {
+                    name.error = error.message ?: "Could not save this folder"
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showFolderActions(folder: LibraryFolder, anchor: View) {
+        showActions(anchor, listOf("Rename folder" to { folderForm(folder) }, "Delete folder" to {
+            AlertDialog.Builder(this).setTitle("Delete folder?")
+                .setMessage("This removes the folder “${folder.name}” and its file shortcuts.")
+                .setNegativeButton("Keep", null).setPositiveButton("Delete folder") { _, _ ->
+                    editStore { if (store.deleteFolder(folder.id) && folderId == folder.id) navigate(Page.FOLDERS) }
+                }.show()
+        }))
+    }
+
+    private fun chooseFolder(jobIds: List<Long>) {
+        val folders = store.folders()
+        val choices = folders.map(LibraryFolder::name) + "New folder…"
+        AlertDialog.Builder(this).setTitle("Add to folder").setItems(choices.toTypedArray()) { _, index ->
+            val folder = folders.getOrNull(index)
+            if (folder == null) folderForm(initialFiles = jobIds)
+            else editStore { addToFolder(folder.id, folder.name, jobIds) }
+        }.show()
+    }
+
+    private fun addToFolder(id: Long, name: String, jobIds: List<Long>) {
+        val count = store.addFolderJobs(id, jobIds)
+        if (count > 0) {
+            clearSelection()
+            toast("$count added to $name")
+        } else toast("No new files added")
+    }
+
+    private fun showAddFolderFiles(id: Long) {
+        val folder = store.folders().firstOrNull { it.id == id } ?: return
+        val members = store.folderJobs(id).mapTo(mutableSetOf(), DownloadJob::id)
+        val available = store.savedJobs().filterNot { it.id in members }
+        if (available.isEmpty()) {
+            toast("No more files to add from your library")
+            return
+        }
+        val checked = BooleanArray(available.size)
+        val dialog = AlertDialog.Builder(this).setTitle("Add files to ${folder.name}")
+            .setMultiChoiceItems(available.map(::jobTitle).toTypedArray(), checked) { popup, index, value ->
+                checked[index] = value
+                (popup as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = checked.any { it }
+            }.setNegativeButton("Cancel", null)
+            .setNeutralButton("Select all", null).setPositiveButton("Add files", null).create()
+        dialog.setOnShowListener {
+            val add = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            add.isEnabled = false
+            add.setOnClickListener {
+                val ids = available.filterIndexed { index, _ -> checked[index] }.map(DownloadJob::id)
+                if (editStore { addToFolder(id, folder.name, ids) }) dialog.dismiss()
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                checked.fill(true)
+                checked.indices.forEach { dialog.listView.setItemChecked(it, true) }
+                add.isEnabled = true
+            }
+        }
+        dialog.show()
+    }
+
+    private fun toggleSelection(id: Long) {
+        if (!selectedFiles.add(id)) selectedFiles.remove(id)
+        refreshList(force = true)
+    }
+
+    private fun clearSelection() {
+        if (selectedFiles.isEmpty()) return
+        selectedFiles.clear()
+        refreshList(force = true)
+    }
+
+    private fun showSelectionActions(anchor: View) {
+        val jobs = list?.adapter?.selectableFiles().orEmpty().filter { it.id in selectedFiles }
+        if (jobs.isEmpty()) return
+        val ids = jobs.map(DownloadJob::id)
+        showActions(anchor, buildList {
+            add("Add to folder" to { chooseFolder(ids) })
+            if (jobs.all { it.request.kind == jobs.first().request.kind }) {
+                add("Add to playlist" to { addFilesToPlaylist(jobs) })
+            }
+            folderId?.let { id -> add("Remove from folder" to {
+                editStore { store.removeFolderJobs(id, ids); clearSelection() }
+            }) }
+            playlistId?.let { id -> add("Remove from playlist" to {
+                libraryWork("Removing from playlist…", { ids.count { store.removePlaylistJob(id, it) } }, { count ->
+                    playlistChanged(id)
+                    clearSelection()
+                    toast("$count removed from playlist")
+                })
+            }) }
+            add("Share files" to { shareFiles(jobs) })
+            add("Delete from device" to { confirmDelete(jobs) })
+        })
     }
 
     private fun renamePlaylist(playlist: SavedPlaylist) {
@@ -1292,8 +1657,16 @@ class MainActivity : Activity() {
                     add("Retry download" to {
                         editStore { if (store.retry(job.id)) startQueue() }
                     })
+                    val platform = SocialCookiePlatform.forUrl(job.request.url)
+                    if (job.request.kind == MediaKind.VIDEO && platform != null && socialCookies.sessionId(platform) != null) {
+                        add("Retry with ${platform.label} session" to {
+                            val sessionId = socialCookies.sessionId(platform)
+                            if (sessionId == null) toast("Import a session for ${platform.label} first")
+                            else editStore { if (store.retry(job.id, socialSessionId = sessionId)) startQueue() }
+                        })
+                    }
                     if (job.state == DownloadState.FAILED) add("View error details" to {
-                        showDetails("Download error", job.errorDetails ?: job.message, copy = true)
+                        showDownloadError(job)
                     })
                     if (playlist == null) add("Remove from queue" to {
                         editStore { if (store.dismissQueueJob(job.id)) toast("Removed from queue") }
@@ -1353,26 +1726,31 @@ class MainActivity : Activity() {
                 toast("Could not start audio playback")
             }
         } else {
-            startActivity(Intent(this, VideoActivity::class.java).putExtra("job_id", job.id))
+            startActivity(Intent(this, VideoActivity::class.java).apply {
+                putExtra("job_id", job.id)
+                sourcePlaylistId?.let { putExtra("playlist_id", it) }
+                folderId?.let { putExtra("folder_id", it) }
+            })
         }
     }
 
     private fun showFileActions(job: DownloadJob, playlist: SavedPlaylist?, anchor: View) {
-        val file = job.uri?.let(Uri::parse) ?: return
+        if (job.uri == null) return
         val source = Engine.link(job.request.url)
         val choices = buildList<Pair<String, () -> Unit>> {
-            add("Add to playlist" to { addFileToPlaylist(job) })
+            add("Add to folder" to { chooseFolder(listOf(job.id)) })
+            add("Add to playlist" to { addFilesToPlaylist(listOf(job)) })
+            folderId?.let { id -> add("Remove from folder" to {
+                editStore { if (store.removeFolderJobs(id, listOf(job.id)) > 0) toast("Removed from folder") }
+            }) }
             if (playlist != null) add("Remove from playlist" to {
                 removeFileFromPlaylist(playlist.id, job.id)
             })
-            add("Share file" to {
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = job.mimeType ?: if (job.request.kind == MediaKind.AUDIO) "audio/mpeg" else "video/mp4"
-                    putExtra(Intent.EXTRA_STREAM, file)
-                    clipData = ClipData.newUri(contentResolver, jobTitle(job), file)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                open(Intent.createChooser(share, "Share downloaded file"), "Could not share this file")
+            add("Share file" to { shareFiles(listOf(job)) })
+            if (job.request.kind == MediaKind.VIDEO) add("Open with…" to {
+                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(job.uri), job.mimeType ?: "video/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                open(Intent.createChooser(intent, "Play video with"), "No other video player is available")
             })
             if (source != null) add("Open source link" to {
                 open(Intent(Intent.ACTION_VIEW, Uri.parse(source)), "Could not open the source link")
@@ -1380,6 +1758,27 @@ class MainActivity : Activity() {
             add("Delete from device" to { confirmDelete(job) })
         }
         showActions(anchor, choices)
+    }
+
+    private fun shareFiles(jobs: List<DownloadJob>) {
+        val uris = ArrayList(jobs.mapNotNull { it.uri?.let(Uri::parse) })
+        if (uris.isEmpty()) return
+        val exactMime = jobs.map(DownloadJob::mimeType).distinct().singleOrNull()
+        val kinds = jobs.map { it.request.kind }.distinct()
+        val share = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+            type = exactMime ?: when (kinds.singleOrNull()) {
+                MediaKind.AUDIO -> "audio/*"
+                MediaKind.VIDEO -> "video/*"
+                null -> "*/*"
+            }
+            if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
+            else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            clipData = ClipData.newUri(contentResolver, "Tellawy media", uris.first()).apply {
+                for (index in 1 until uris.size) addItem(ClipData.Item(uris[index]))
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        open(Intent.createChooser(share, "Share files"), "Could not share the selected media")
     }
 
     private fun openAndroidDownloads() {
@@ -1393,12 +1792,12 @@ class MainActivity : Activity() {
     })
 
     private fun chooseBackup() {
-        AlertDialog.Builder(this).setTitle("Back up playlists")
-            .setItems(arrayOf("Playlists only", "Playlists and media files")) { _, option ->
+        AlertDialog.Builder(this).setTitle("Back up library")
+            .setItems(arrayOf("Playlists and folders only", "Include media files")) { _, option ->
                 pickDocument(if (option == 0) SAVE_PLAYLIST_BACKUP else SAVE_FULL_BACKUP,
                     Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         type = "application/zip"
-                        putExtra(Intent.EXTRA_TITLE, if (option == 0) "Tellawy-playlists.zip" else "Tellawy-library.zip")
+                        putExtra(Intent.EXTRA_TITLE, if (option == 0) "Tellawy-collections.zip" else "Tellawy-library.zip")
                     })
             }.show()
     }
@@ -1417,6 +1816,18 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_SOCIAL_COOKIES) {
+            val platform = pendingCookiePlatform
+            pendingCookiePlatform = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && platform != null && uri != null) {
+                libraryWork("Importing ${platform.label} session…", { socialCookies.importSession(platform, uri) }) {
+                    refreshSocialSession?.invoke()
+                    toast("${platform.label} session saved")
+                }
+            }
+            return
+        }
         if (resultCode != RESULT_OK || data == null) return
         if (requestCode == PICK_MEDIA) {
             val clips = data.clipData
@@ -1443,11 +1854,11 @@ class MainActivity : Activity() {
                 archives.export(uri, requestCode == SAVE_FULL_BACKUP)
             }, { result ->
                 val unavailable = if (result.unavailable > 0) " · ${result.unavailable} unavailable files skipped" else ""
-                toast("${result.playlists} playlists and ${result.media} media files backed up$unavailable")
+                toast("${result.playlists} playlists · ${result.folders} folders · ${result.media} files backed up$unavailable")
             })
             OPEN_BACKUP -> libraryWork("Restoring backup…", { archives.restore(uri) }, { result ->
                 val waiting = if (result.unavailable > 0) " · ${result.unavailable} playlists syncing and skipped" else ""
-                toast("${result.playlists} playlists and ${result.media} media files restored$waiting")
+                toast("${result.playlists} playlists · ${result.folders} folders · ${result.media} files restored$waiting")
             })
         }
     }
@@ -1480,14 +1891,22 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun confirmDelete(job: DownloadJob, returnToStorage: Boolean = false) {
+    private fun confirmDelete(job: DownloadJob, returnToStorage: Boolean = false) = confirmDelete(listOf(job), returnToStorage)
+
+    private fun confirmDelete(jobs: List<DownloadJob>, returnToStorage: Boolean = false) {
+        val subject = jobs.singleOrNull()?.let { "“${jobTitle(it)}”" } ?: "${jobs.size} files"
         AlertDialog.Builder(this).setTitle("Delete from device?")
-            .setMessage("“${jobTitle(job)}” will be deleted from Downloads and removed from every Tellawy playlist that uses it.")
+            .setMessage("$subject will be deleted from Downloads and removed from any Tellawy folders and playlists that use the files.")
             .setNegativeButton("Keep") { _, _ -> if (returnToStorage) showLibraryStorage() }
             .setPositiveButton("Delete") { _, _ ->
-                if (PlaybackService.state?.jobId == job.id) PlaybackService.stop(this)
-                libraryWork("Deleting media…", { files.delete(job) }, { removed ->
-                    toast(if (removed) "Deleted from device" else "This file is no longer in the library")
+                val playing = PlaybackService.state
+                if (jobs.any { it.id == playing?.jobId }) PlaybackService.stop(this)
+                libraryWork("Deleting media…", {
+                    jobs.count { job -> runCatching { files.delete(job) }.getOrDefault(false) }
+                }, { removed ->
+                    playing?.playlistId?.let(::playlistChanged)
+                    val errors = jobs.size - removed
+                    toast(if (errors == 0) "$removed deleted from device" else "$removed deleted · $errors could not be deleted")
                     if (returnToStorage) showLibraryStorage()
                 })
             }.show()
@@ -1544,15 +1963,27 @@ class MainActivity : Activity() {
         showDetails("About Tellawy downloader", details, copy = false)
     }
 
-    private fun showDetails(title: String, message: String, copy: Boolean) {
+    private fun showDownloadError(job: DownloadJob) {
+        val details = job.errorDetails ?: job.message
+        val original = Engine.link(job.request.url)?.takeIf(DownloadLinks::isSocial)
+        val issue = original?.let { DownloadFailure.socialIssue(details) }
+        val message = if (issue == null || details == issue.title) issue?.guidance ?: details
+            else "${issue.guidance}\n\nTechnical details\n$details"
+        showDetails(issue?.title ?: "Download error", message, copy = true, copyMessage = details, original = original)
+    }
+
+    private fun showDetails(title: String, message: String, copy: Boolean, copyMessage: String = message, original: String? = null) {
         val details = text(message, 14).apply {
             setPadding(dp(20), dp(13), dp(20), dp(16))
             setTextIsSelectable(true)
         }
         val dialog = AlertDialog.Builder(this).setTitle(title)
             .setView(ScrollView(this).apply { addView(details) }).setPositiveButton("Close", null)
+        if (original != null) dialog.setNegativeButton("Open original") { _, _ ->
+            open(Intent(Intent.ACTION_VIEW, Uri.parse(original)), "Could not open the original video")
+        }
         if (copy) dialog.setNeutralButton("Copy details") { _, _ ->
-            val formatted = "Tellawy downloader ${BuildConfig.VERSION_NAME}\nEngine: ${Engine.version(this)}\nAndroid: ${Build.VERSION.RELEASE}\n\n$message"
+            val formatted = "Tellawy downloader ${BuildConfig.VERSION_NAME}\nEngine: ${Engine.version(this)}\nAndroid: ${Build.VERSION.RELEASE}\n\n$copyMessage"
             getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Download error", formatted))
             toast("Details copied")
         }
@@ -1565,10 +1996,13 @@ class MainActivity : Activity() {
         if (playlistOnly(link)) {
             navigate(Page.PLAYLISTS)
             showPlaylistForm(link)
-        } else {
-            navigate(Page.DOWNLOAD)
-            downloader?.link?.setText(link)
-        }
+        } else showLink(if (DownloadLinks.isSocial(link)) Page.SOCIAL else Page.DOWNLOAD, link)
+    }
+
+    private fun showLink(destination: Page, link: String) {
+        navigate(destination)
+        val field = if (destination == Page.SOCIAL) socialLink else downloader?.link
+        field?.setText(link)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1580,7 +2014,11 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("page", page.ordinal)
         outState.putLong("playlist", playlistId ?: -1)
+        outState.putLong("folder", folderId ?: -1)
+        outState.putLongArray("selectedFiles", selectedFiles.toLongArray())
         outState.putString("draft", draft)
+        outState.putString("socialDraft", socialDraft)
+        outState.putString("cookiePlatform", pendingCookiePlatform?.name)
         outState.putInt("format", format.ordinal)
         outState.putInt("video", videoIndex)
         outState.putInt("audio", audioIndex)
@@ -1613,7 +2051,9 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (playlistId != null) {
+        if (selectedFiles.isNotEmpty()) clearSelection()
+        else if (page == Page.FOLDERS) navigate(if (folderId == null) Page.LIBRARY else Page.FOLDERS)
+        else if (playlistId != null) {
             playlistId = null
             show(Page.PLAYLISTS)
         } else if (page != Page.DOWNLOAD) navigate(Page.DOWNLOAD)
@@ -1825,6 +2265,7 @@ class MainActivity : Activity() {
         const val SAVE_PLAYLIST_BACKUP = 202
         const val SAVE_FULL_BACKUP = 203
         const val OPEN_BACKUP = 204
+        const val PICK_SOCIAL_COOKIES = 205
         val BG = 0xFFF7F3EB.toInt()
         val SURFACE = 0xFFFFFCF7.toInt()
         val INPUT = SURFACE

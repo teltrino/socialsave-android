@@ -16,8 +16,11 @@ internal data class ArchivePlaylist(
     val source: String, val title: String, val kind: MediaKind, val height: Int, val quality: String,
     val customTitle: Boolean, val customOrder: Boolean, val members: List<Long>, val excluded: List<String>,
 )
-internal data class ArchiveSnapshot(val playlists: List<ArchivePlaylist>, val tracks: List<ArchiveTrack>)
-internal data class ArchiveResult(val playlists: Int, val media: Int, val unavailable: Int = 0)
+internal data class ArchiveFolder(val name: String, val members: List<Long>)
+internal data class ArchiveSnapshot(
+    val playlists: List<ArchivePlaylist>, val tracks: List<ArchiveTrack>, val folders: List<ArchiveFolder> = emptyList(),
+)
+internal data class ArchiveResult(val playlists: Int, val media: Int, val unavailable: Int = 0, val folders: Int = 0)
 
 internal class PlaylistArchive(context: Context) {
     private val resolver = context.contentResolver
@@ -52,7 +55,7 @@ internal class PlaylistArchive(context: Context) {
                 archive.closeEntry()
             }
         }
-        return ArchiveResult(snapshot.playlists.size, attachments.size, addresses.size - attachments.size)
+        return ArchiveResult(snapshot.playlists.size, attachments.size, addresses.size - attachments.size, snapshot.folders.size)
     }
 
     fun restore(source: Uri): ArchiveResult {
@@ -84,7 +87,7 @@ internal class PlaylistArchive(context: Context) {
                 }
                 require(remaining.isEmpty()) { "The backup is missing media files." }
                 val restored = store.restoreArchive(snapshot, staged)
-                val result = ArchiveResult(restored, staged.size, snapshot.playlists.size - restored)
+                val result = ArchiveResult(restored, staged.size, snapshot.playlists.size - restored, snapshot.folders.size)
                 staged.clear()
                 result
             }
@@ -115,6 +118,10 @@ internal class PlaylistArchive(context: Context) {
             put("customOrder", playlist.customOrder)
             put("members", JSONArray(playlist.members))
             put("excluded", JSONArray(playlist.excluded))
+        } }))
+        if (snapshot.folders.isNotEmpty()) put("folders", JSONArray(snapshot.folders.map { folder -> JSONObject().apply {
+            put("name", folder.name)
+            put("members", JSONArray(folder.members))
         } }))
         put("media", JSONArray(files.map { file -> JSONObject().apply {
             put("id", file.id)
@@ -157,7 +164,13 @@ internal class PlaylistArchive(context: Context) {
             Attachment(id, item.text("name", 240), mime, size)
         }
         require(files.distinctBy(Attachment::id).size == files.size)
-        return ArchiveSnapshot(playlists, tracks) to files
+        val folders = if (root.has("folders")) root.getJSONArray("folders").items { index ->
+            val item = getJSONObject(index)
+            val members = item.getJSONArray("members").items { getLong(it) }
+            require(members.all(byId::containsKey)) { "A folder references a missing backup entry." }
+            ArchiveFolder(checkedFolderName(item.getString("name")), members)
+        } else emptyList()
+        return ArchiveSnapshot(playlists, tracks, folders) to files
     }
 
     private fun readManifest(input: InputStream): String {
