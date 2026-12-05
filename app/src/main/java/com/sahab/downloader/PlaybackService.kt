@@ -60,6 +60,7 @@ class PlaybackService : Service() {
         private const val PREVIOUS = "previous"
         private const val STOP = "stop"
         private const val SEEK = "seek"
+        private const val SEEK_BY = "seekBy"
         private const val SKIP_TO = "skipTo"
         private const val TOGGLE_SHUFFLE = "toggleShuffle"
         private const val CYCLE_REPEAT = "cycleRepeat"
@@ -94,6 +95,10 @@ class PlaybackService : Service() {
         fun stop(context: Context) = command(context, STOP)
         fun pause(context: Context) = command(context, PAUSE)
         fun seek(context: Context, positionMs: Long) = command(context, SEEK, positionMs)
+        fun seekBy(context: Context, deltaMs: Long) {
+            val jobId = state?.jobId ?: return
+            command(context, SEEK_BY, deltaMs, jobId)
+        }
         fun skipTo(context: Context, jobId: Long) = command(context, SKIP_TO, jobId)
         fun toggleShuffle(context: Context) = command(context, TOGGLE_SHUFFLE)
         fun cycleRepeat(context: Context) = command(context, CYCLE_REPEAT)
@@ -111,10 +116,10 @@ class PlaybackService : Service() {
             }
         }
 
-        private fun command(context: Context, action: String, value: Long = 0) {
+        private fun command(context: Context, action: String, value: Long = 0, expectedJobId: Long? = null) {
             if (state == null) return
             context.startService(Intent(context, PlaybackService::class.java).setAction(action)
-                .putExtra("value", value))
+                .putExtra("value", value).apply { expectedJobId?.let { putExtra("job", it) } })
         }
 
         private fun audioTracks(jobs: List<DownloadJob>): List<Track> = jobs.asSequence()
@@ -225,6 +230,9 @@ class PlaybackService : Service() {
             NEXT -> move(1)
             PREVIOUS -> move(-1)
             SEEK -> seekTo(intent.getLongExtra("value", 0))
+            SEEK_BY -> if (intent.getLongExtra("job", -1) == order.currentId) {
+                seekTo(intent.getLongExtra("value", 0), relative = true)
+            }
             SKIP_TO -> skipTo(intent.getLongExtra("value", 0))
             TOGGLE_SHUFFLE -> toggleShuffle()
             CYCLE_REPEAT -> cycleRepeat()
@@ -452,9 +460,11 @@ class PlaybackService : Service() {
         publishPlayback()
     }
 
-    private fun seekTo(position: Long) {
+    private fun seekTo(position: Long, relative: Boolean = false) {
         val source = player ?: return
-        if (prepared) source.seekTo(position.coerceIn(0, source.duration.toLong().coerceAtLeast(0)), MediaPlayer.SEEK_CLOSEST)
+        if (!prepared) return
+        val target = if (relative) source.currentPosition.toLong() + position else position
+        source.seekTo(target.coerceIn(0, source.duration.toLong().coerceAtLeast(0)), MediaPlayer.SEEK_CLOSEST)
     }
 
     private fun isPlaying(): Boolean = prepared && player?.isPlaying == true

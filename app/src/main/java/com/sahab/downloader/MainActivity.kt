@@ -167,7 +167,7 @@ class MainActivity : Activity() {
         val headerDivider = rule()
         shell.addView(brandHeader)
         shell.addView(headerDivider)
-        body = FrameLayout(this)
+        body = FrameLayout(this).apply { isFocusableInTouchMode = true }
         shell.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         shell.addView(nowPlaying.miniView)
         shell.addView(rule())
@@ -230,6 +230,7 @@ class MainActivity : Activity() {
             Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY, Page.FOLDERS -> listScreen()
         }
         body.addView(screen, FrameLayout.LayoutParams(-1, -1))
+        body.requestFocus()
         nav.removeAllViews()
         listOf(Page.DOWNLOAD, Page.SOCIAL, Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY).forEach { tab ->
             val selected = tab == page || (tab == Page.LIBRARY && page == Page.FOLDERS)
@@ -321,7 +322,6 @@ class MainActivity : Activity() {
             isFillViewport = true
             isFocusableInTouchMode = true
             addView(content)
-            requestFocus()
         }
     }
 
@@ -337,7 +337,7 @@ class MainActivity : Activity() {
         val download = button("Download MP4", primary = true) {
             val url = Engine.link(socialDraft) ?: return@button
             if (DownloadLinks.isYouTube(url)) showLink(Page.DOWNLOAD, url)
-            else enqueueSingle(DownloadLinks.socialVideo(url))
+            else enqueueSingle(DownloadLinks.socialVideo(url), url)
         }
         content.addView(download)
         val useSession = button("Download with session") {
@@ -349,7 +349,7 @@ class MainActivity : Activity() {
                 refreshSocialSession?.invoke()
                 return@button
             }
-            enqueueSingle(DownloadLinks.socialVideo(url).copy(socialSessionId = sessionId))
+            enqueueSingle(DownloadLinks.socialVideo(url).copy(socialSessionId = sessionId), url)
         }
         content.addView(useSession, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         content.addView(quietButton("Browser cookies") { showCookiePlatforms() }, LinearLayout.LayoutParams(-2, -2))
@@ -369,7 +369,6 @@ class MainActivity : Activity() {
             isFillViewport = true
             isFocusableInTouchMode = true
             addView(content)
-            requestFocus()
         }
     }
 
@@ -526,17 +525,26 @@ class MainActivity : Activity() {
             return
         }
         val title = preview?.title?.takeIf { resultUrl == link }.orEmpty()
-        cancelPreview()
         enqueueSingle(MediaRequest(link, title, format, DownloadSettings.height(videoIndex), DownloadSettings.audioQuality(audioIndex)))
     }
 
-    private fun enqueueSingle(request: MediaRequest) {
-        if (editStore {
-                store.enqueue(request)
-                startQueue()
-            }) {
-            queueFilter = QueueFilter.ALL
-            navigate(Page.QUEUE)
+    private fun enqueueSingle(request: MediaRequest, submittedLink: String = request.url) {
+        if (!editStore { store.enqueue(request) }) return
+        clearQueuedLink(submittedLink)
+        queueFilter = QueueFilter.ALL
+        navigate(Page.QUEUE)
+        editStore { startQueue() }
+    }
+
+    private fun clearQueuedLink(link: String, isPlaylist: Boolean = false) {
+        fun matches(value: String) = (if (isPlaylist) PlaylistExtractor.canonicalUrl(value) else Engine.link(value)) == link
+        if (matches(draft)) {
+            draft = ""
+            downloader?.link?.setText("")
+        }
+        if (matches(socialDraft)) {
+            socialDraft = ""
+            socialLink?.setText("")
         }
     }
 
@@ -1590,6 +1598,7 @@ class MainActivity : Activity() {
                         startQueue()
                         playlistId = id
                     }) {
+                        clearQueuedLink(link, isPlaylist = true)
                         dialog.dismiss()
                         show(Page.PLAYLISTS)
                     }

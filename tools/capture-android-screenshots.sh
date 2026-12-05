@@ -29,16 +29,17 @@ adb install -t "$test_apk"
 
 mkdir -p build/documentation-screens docs/screenshots
 log=build/documentation-screens/instrumentation.log
+screens=(01-download.png 02-queue.png 03-playlists.png 04-library.png 05-now-playing.png 06-social.png 07-video-player.png)
 if ! adb shell am instrument -w -r -e captureScreenshots 1 "$runner" | tee "$log" ||
    ! grep -Fq 'TELLAWY CAPTURE COMPLETE' "$log"; then
-  for name in 01-download.png 02-queue.png 03-playlists.png 04-library.png 05-now-playing.png; do
+  for name in "${screens[@]}"; do
     adb exec-out run-as "$package" cat "files/documentation-screens/$name" > "build/documentation-screens/$name" || true
   done
   adb logcat -d -s AndroidRuntime ActivityTaskManager MediaPlayer > build/documentation-screens/android.log
   exit 1
 fi
 
-for name in 01-download.png 02-queue.png 03-playlists.png 04-library.png 05-now-playing.png; do
+for name in "${screens[@]}"; do
   adb exec-out run-as "$package" cat "files/documentation-screens/$name" > "build/documentation-screens/$name"
   python3 - "build/documentation-screens/$name" <<'PY'
 import pathlib

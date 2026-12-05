@@ -132,7 +132,9 @@ internal class NowPlayingPanel(
         }
         val subtitle = label("", 15f, MUTED)
         val elapsed = label("", 13f, MUTED)
-        val duration = label("", 13f, MUTED)
+        val duration = label("", 13f, MUTED).apply { gravity = Gravity.END }
+        val backFive = seekStep("−5", "Back 5 seconds", -5_000)
+        val forwardFive = seekStep("+5", "Forward 5 seconds", 5_000)
         val seek = SeekBar(activity).apply {
             max = TIMELINE_STEPS
             contentDescription = "Playback position"
@@ -159,7 +161,8 @@ internal class NowPlayingPanel(
             perform { PlaybackService.cycleRepeat(activity) }
         }
         val queueDetail = label("", 14f, MUTED).singleLine()
-        val controls = PlayerViews(dialog, cover, title, subtitle, seek, elapsed, duration, shuffle, previous, toggle, next, repeat, queueDetail)
+        val controls = PlayerViews(dialog, cover, title, subtitle, seek, elapsed, duration, backFive, forwardFive,
+            shuffle, previous, toggle, next, repeat, queueDetail)
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(bar: SeekBar) {
                 controls.scrubbingJob = PlaybackService.state?.jobId
@@ -189,11 +192,14 @@ internal class NowPlayingPanel(
             gap(8)
             addView(seek, LinearLayout.LayoutParams(-1, dp(48)))
             addView(horizontal().apply {
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(3), 0, dp(3), 0)
                 addView(elapsed, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(duration)
+                addView(backFive, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(forwardFive, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(duration, LinearLayout.LayoutParams(0, -2, 1f))
             })
-            gap(13)
+            gap(4)
             addView(horizontal().apply {
                 gravity = Gravity.CENTER_VERTICAL
                 listOf(shuffle, previous, toggle, next, repeat).forEachIndexed { index, control ->
@@ -312,7 +318,12 @@ internal class NowPlayingPanel(
         val info = if (state.preparing || !state.playing) stateCaption(state) else localArt?.artist
         controls.subtitle.visibility = if (info.isNullOrBlank()) View.GONE else View.VISIBLE
         controls.subtitle.setTextIfChanged(info.orEmpty())
-        controls.seek.isEnabled = state.durationMs > 0 && !state.preparing
+        val canSeek = state.durationMs > 0 && !state.preparing
+        controls.seek.isEnabled = canSeek
+        controls.backFive.isEnabled = canSeek
+        controls.forwardFive.isEnabled = canSeek
+        controls.backFive.alpha = if (canSeek) 1f else 0.4f
+        controls.forwardFive.alpha = controls.backFive.alpha
         if (controls.scrubbingJob == null) {
             controls.seek.progress = progressOf(state)
             controls.elapsed.setTextIfChanged(time(state.positionMs))
@@ -478,6 +489,15 @@ internal class NowPlayingPanel(
     private fun progressOf(state: AudioPlaybackState): Int =
         if (state.durationMs > 0) (state.positionMs * TIMELINE_STEPS / state.durationMs).toInt().coerceIn(0, TIMELINE_STEPS) else 0
 
+    private fun seekStep(value: String, name: String, delta: Long) = label(value, 15f, TEXT, bold = true).apply {
+        gravity = Gravity.CENTER
+        contentDescription = name
+        tooltipText = name
+        background = ripple(Color.TRANSPARENT, 12)
+        isFocusable = true
+        setOnClickListener { perform { PlaybackService.seekBy(activity, delta) } }
+    }
+
     private fun stateCaption(state: AudioPlaybackState) = when {
         state.preparing -> "Preparing audio"
         state.playing -> "Playing offline"
@@ -582,7 +602,8 @@ internal class NowPlayingPanel(
 
     private data class PlayerViews(
         val dialog: Dialog, val cover: PlayerCover, val title: TextView, val subtitle: TextView,
-        val seek: SeekBar, val elapsed: TextView, val duration: TextView, val shuffle: GlyphButton,
+        val seek: SeekBar, val elapsed: TextView, val duration: TextView, val backFive: View, val forwardFive: View,
+        val shuffle: GlyphButton,
         val previous: GlyphButton, val toggle: GlyphButton, val next: GlyphButton, val repeat: GlyphButton,
         val queueDetail: TextView, var scrubbingJob: Long? = null,
     )

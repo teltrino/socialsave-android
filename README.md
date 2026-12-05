@@ -28,12 +28,14 @@ The Download preview crops the [*Big Buck Bunny* thumbnail](https://www.youtube.
 
 ## What you can do
 
+In **1.5.1**, the video player opens with the Android status bar hidden and uses a compact two-row controller. The audio player has five-second skip buttons. The keyboard stays closed on launch, and the download field clears when a link is saved to the queue.
+
 - **Download YouTube audio or video.** Paste or share a link, check its preview, and choose an MP4 resolution or MP3 bitrate.
-- **Save social videos.** Open **Social** for public videos from Facebook, Instagram, TikTok, and X (Twitter). Tellawy queues the best available MP4 without a resolution picker.
+- **Save social videos.** Open **Social** for Facebook, Instagram, TikTok, and X (Twitter). Tellawy selects the best available MP4. Optional browser sessions use an encrypted, platform-specific cookie import for content your account can access.
 - **Manage your queue.** Check progress, filter downloads by status, cancel active work, and retry or clear failed and canceled entries.
 - **Build playlists.** Create collections from local downloads or link a public or unlisted YouTube playlist for on-demand MP3 or MP4 downloads. Reorder tracks, remove them from individual playlists, and keep the original downloads in your library. New items go to the end of a linked playlist once you set a custom order.
 - **Browse and play offline.** Search and filter your library, then share completed files or play audio with Shuffle, Repeat, Up Next, and Android lock-screen controls.
-- **Watch and organize.** Play local videos with fullscreen, adjustable speed, subtitles, saved positions, and folder or playlist navigation. Group audio and video in folders and hold a file to select and act on multiple items.
+- **Watch and organize.** Play local videos with fullscreen, aspect controls, speed, subtitles, and saved positions. Double-tap either side to skip ten seconds. Swipe on the left for player brightness or on the right for media volume. Organize files into folders and select multiple items with a long press.
 - **Import and resume.** Add existing audio and video through the Android file picker. Resume playback from the Library and see which videos you finished in the built-in player.
 - **Manage storage and backups.** See the largest saved files, delete individual copies from the device, and export or restore playlists with an optional copy of the offline media.
 
@@ -41,7 +43,7 @@ The Download preview crops the [*Big Buck Bunny* thumbnail](https://www.youtube.
 
 Use a phone or tablet running **Android 12 or later**. Download the maintainer-signed APK from [GitHub Releases](https://github.com/teltrino/socialsave-android/releases/latest) and follow the [installation guide](docs/INSTALLATION.md). For an in-place update, use an APK signed with the same key as the version on the device.
 
-| 1.4.0 APK | Device architectures | Size |
+| APK variant | Device architectures | Size |
 | --- | --- | ---: |
 | ARM64 | `arm64-v8a` | 57.7 MiB |
 | Universal | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |

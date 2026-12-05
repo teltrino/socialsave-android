@@ -1,4 +1,4 @@
-# Tellawy downloader 1.4.0
+# Tellawy downloader 1.5.1
 
 1. Transfer the signed APK to your Android 12+ phone and install it over the existing version. Use the ARM64 APK on compatible phones and the universal APK for the available ABIs.
 2. Paste a YouTube link into **YouTube** or share one from another app. Previews show the title and creator when available.
@@ -24,9 +24,10 @@
 
 ## Video player
 
-- Tap a video to play it. Tap the video area to show or hide controls. The seek bar, 10-second skips, and fullscreen button are along the bottom. Tellawy remembers your playback position.
-- Open **Video options** to change the playback speed, rotate the screen, choose **Fit** or **Fill**, or select **Subtitles**. You can open a UTF-8 `.srt` file or select an embedded timed-text track supported by Android. **Audio track** appears when Android detects multiple audio tracks.
-- Open a video from a folder or playlist to show the previous and next controls and choose an item from **Video queue**.
+- Tap the video once to show or hide the compact controls. The Android status bar hides when a video opens. Double-tap the left or right half to skip ten seconds backward or forward. Swipe up or down on the left for player brightness and on the right for Android media volume.
+- The lower controls provide subtitle and audio tracks, rotation, play and pause, sizing, and more options. Choose **Fit**, **Crop to fill**, **Stretch to screen**, **16:9**, **4:3**, **19:6**, or **Original size**. The fullscreen button is in the top bar.
+- The **Audio and subtitles** button can open a UTF-8 `.srt` file or select supported embedded timed-text and audio tracks. In **Video options**, change the playback speed, enter a position with **Jump to time**, lock the controls, or customize the gestures.
+- Open a video from a folder or playlist to switch tracks or open **Video queue**. On narrow screens, **Video options** also contains the skip and track-switch buttons.
 - Choose **Open with** from the Library file menu or the playback error dialog to use another installed player.
 
 ## Social videos that will not download

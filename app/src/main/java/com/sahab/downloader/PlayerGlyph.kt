@@ -8,7 +8,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 
 internal enum class PlayerGlyph {
-    PLAY, PAUSE, PREVIOUS, NEXT, SHUFFLE, REPEAT, REPEAT_ONE, DISMISS, MORE, QUEUE, CHEVRON,
+    PLAY, PAUSE, PREVIOUS, NEXT, SHUFFLE, REPEAT, REPEAT_ONE, DISMISS, MORE, QUEUE, CHEVRON, SUBTITLES, ROTATE, UNLOCK,
 }
 
 internal class PlayerGlyphDrawable(
@@ -88,6 +88,28 @@ internal class PlayerGlyphDrawable(
                 fill(canvas, 15f, 15.5f, 20f, 18.5f, 15f, 21.5f)
             }
             PlayerGlyph.CHEVRON -> line(canvas, 9f, 5.5f, 15.5f, 12f, 9f, 18.5f)
+            PlayerGlyph.SUBTITLES -> {
+                canvas.drawRoundRect(3f, 5f, 21f, 19f, 3f, 3f, paint)
+                line(canvas, 6.5f, 12.5f, 10f, 12.5f)
+                line(canvas, 13f, 12.5f, 17.5f, 12.5f)
+                line(canvas, 6.5f, 15.5f, 14.5f, 15.5f)
+            }
+            PlayerGlyph.ROTATE -> {
+                val rotation = canvas.save()
+                canvas.rotate(-26f, 12f, 12f)
+                canvas.drawRoundRect(8.5f, 5.5f, 15.5f, 18.5f, 1.5f, 1.5f, paint)
+                canvas.restoreToCount(rotation)
+                line(canvas, 3.5f, 9.5f, 3.5f, 6f, 6.5f, 3.5f)
+                line(canvas, 1.5f, 7.5f, 3.5f, 9.5f, 5.5f, 7.5f)
+                line(canvas, 20.5f, 14.5f, 20.5f, 18f, 17.5f, 20.5f)
+                line(canvas, 18.5f, 16.5f, 20.5f, 14.5f, 22.5f, 16.5f)
+            }
+            PlayerGlyph.UNLOCK -> {
+                canvas.drawRoundRect(5f, 10f, 19f, 21f, 3f, 3f, paint)
+                canvas.drawArc(8f, 3f, 16f, 13f, 180f, 180f, false, paint)
+                line(canvas, 8f, 8f, 8f, 10f)
+                line(canvas, 12f, 14f, 12f, 17f)
+            }
         }
         canvas.restoreToCount(saved)
     }

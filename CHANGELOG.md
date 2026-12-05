@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.1
+
+- Hide Android's status bar when opening a video and use a compact, two-row video controller.
+- Clear a submitted link after the queue accepts it and open the app with the keyboard hidden.
+- Skip forward or back five seconds in the audio player.
+
+## 1.5.0
+
+- Redesigned the video controls with direct shortcuts for audio and subtitles, rotation, sizing, and playback options.
+- Double-tap the left or right half to seek by ten seconds. Swipe vertically on the left to adjust player brightness or on the right to adjust Android media volume.
+- Added more sizing modes, a controls lock, configurable gestures, and a jump-to-time dialog.
+
 ## 1.4.0
 
 - Restored Tellawy's video overlay on Android's VideoView with 10-second skips, fullscreen, Fit and Fill, playback speed, video queues, and subtitles.
