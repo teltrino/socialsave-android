@@ -12,7 +12,7 @@ Tellawy Downloader is the Android app in the SocialSave repository. Paste a link
 
 ## Screenshots
 
-Captured in Tellawy Downloader 1.0.0 on an Android emulator with demo media and playlists. Select a screenshot to open it at full size.
+Seven screens captured from Tellawy Downloader 1.5.1 on Android 12 with demo media and playlists. Select a screenshot to open it at full size.
 
 <p>
   <a href="docs/screenshots/01-download.png"><img src="docs/screenshots/01-download.png" width="210" alt="Download screen with link input, MP3 and MP4 options, and playlist setup"></a>
@@ -22,6 +22,10 @@ Captured in Tellawy Downloader 1.0.0 on an Android emulator with demo media and 
 <p>
   <a href="docs/screenshots/04-library.png"><img src="docs/screenshots/04-library.png" width="210" alt="Offline library with search and audio and video filters"></a>
   <a href="docs/screenshots/05-now-playing.png"><img src="docs/screenshots/05-now-playing.png" width="210" alt="Now Playing screen with cover art, playback controls, and Up Next"></a>
+  <a href="docs/screenshots/06-social.png"><img src="docs/screenshots/06-social.png" width="210" alt="Social download screen with browser session settings"></a>
+</p>
+<p>
+  <a href="docs/screenshots/07-video-player.png"><img src="docs/screenshots/07-video-player.png" width="210" alt="In-app video player with a compact controller, rotation, subtitle, and aspect controls"></a>
 </p>
 
 The Download preview crops the [*Big Buck Bunny* thumbnail](https://www.youtube.com/watch?v=aqz-KE-bpKQ). © 2008 Blender Foundation / [www.bigbuckbunny.org](https://peach.blender.org/about/). [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
@@ -45,8 +49,8 @@ Use a phone or tablet running **Android 12 or later**. Download the maintainer-s
 
 | APK variant | Device architectures | Size |
 | --- | --- | ---: |
-| ARM64 | `arm64-v8a` | 57.7 MiB |
-| Universal | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |
+| [ARM64](https://github.com/teltrino/socialsave-android/releases/download/v1.5.1/Tellawy-downloader-1.5.1-arm64-v8a.apk) | `arm64-v8a` | 57.7 MiB |
+| [Universal](https://github.com/teltrino/socialsave-android/releases/download/v1.5.1/Tellawy-downloader-1.5.1.apk) | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |
 
 1. Open **YouTube** for a YouTube link and choose MP4 or MP3 and the quality.
 2. Open **Social** for a reel or social video link and tap **Download MP4**. Shared links from Facebook, Instagram, TikTok, and X open this tab automatically.

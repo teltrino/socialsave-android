@@ -66,4 +66,4 @@ adb shell am instrument -w -r -e verifyPlaybackAndSessions 1 com.sahab.downloade
 
 ## README screenshots
 
-Run the [Android screenshot workflow](https://github.com/teltrino/socialsave-android/actions/workflows/android-screenshots.yml) to refresh the gallery. It installs a debug build on a fresh Android 12 emulator, opens the actual screens with demo media, and uploads five full-resolution PNGs as `tellawy-screenshots`.
+Run the [Android screenshot workflow](https://github.com/teltrino/socialsave-android/actions/workflows/android-screenshots.yml) to refresh the gallery. It installs a debug build on a fresh Android 12 emulator, opens the actual screens with demo media, and uploads seven PNGs as `tellawy-screenshots`.
