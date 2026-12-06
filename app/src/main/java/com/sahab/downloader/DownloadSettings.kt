@@ -1,7 +1,9 @@
 package com.sahab.downloader
 
+import com.sahab.downloader.core.media.BEST_AVAILABLE_HEIGHT
+
 object DownloadSettings {
-    const val BEST_AVAILABLE = 0
+    const val BEST_AVAILABLE = BEST_AVAILABLE_HEIGHT
     val videoLabels = listOf("720p", "1080p", "480p", "Best available")
     val audioLabels = listOf("Best available (VBR)", "320 kbps", "256 kbps", "192 kbps", "128 kbps")
     fun height(index: Int) = intArrayOf(720, 1080, 480, BEST_AVAILABLE).getOrElse(index) { 720 }

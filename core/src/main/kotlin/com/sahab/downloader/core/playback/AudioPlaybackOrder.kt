@@ -1,8 +1,14 @@
-package com.sahab.downloader
+package com.sahab.downloader.core.playback
 
 import kotlin.random.Random
 
-internal class AudioPlaybackOrder(private val random: Random = Random.Default) {
+enum class AudioRepeatMode {
+    OFF, ALL, ONE;
+
+    fun next(): AudioRepeatMode = entries[(ordinal + 1) % entries.size]
+}
+
+class AudioPlaybackOrder(private val random: Random = Random.Default) {
     private var source = emptyList<Long>()
     private var queue = emptyList<Long>()
 
@@ -79,6 +85,13 @@ internal class AudioPlaybackOrder(private val random: Random = Random.Default) {
         return (1..count).asSequence().map { offset ->
             snapshot[(position + offset * direction + snapshot.size) % snapshot.size]
         }
+    }
+
+    fun afterCompletion(repeat: AudioRepeatMode): Long? {
+        val next = following(1, wrap = repeat == AudioRepeatMode.ALL).firstOrNull()
+        return if (currentIsMember && (repeat == AudioRepeatMode.ONE || (repeat == AudioRepeatMode.ALL && next == null))) {
+            currentId
+        } else next
     }
 
     fun clear() {

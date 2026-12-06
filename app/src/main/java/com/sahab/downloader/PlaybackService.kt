@@ -26,9 +26,11 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.widget.Toast
+import com.sahab.downloader.core.media.DownloadState
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.playback.AudioPlaybackOrder
+import com.sahab.downloader.core.playback.AudioRepeatMode
 import java.util.concurrent.atomic.AtomicReference
-
-enum class AudioRepeatMode { OFF, ALL, ONE }
 
 data class PlaybackQueueItem(val jobId: Long, val title: String)
 
@@ -145,7 +147,7 @@ class PlaybackService : Service() {
     private lateinit var audioManager: AudioManager
     private lateinit var focusRequest: AudioFocusRequest
     private val settings by lazy { getSharedPreferences(CHANNEL, MODE_PRIVATE) }
-    private val bookmarks by lazy { PlaybackBookmarks(this) }
+    private val bookmarks by lazy { androidPlaybackBookmarks(this) }
     private val order = AudioPlaybackOrder()
     private var requestedFocus = false
     private var hasFocus = false
@@ -349,15 +351,15 @@ class PlaybackService : Service() {
             publishPlayback()
             return
         }
-        val next = order.following(1, repeatAll).firstOrNull()
-        if (order.currentIsMember && (repeatMode == AudioRepeatMode.ONE || (repeatAll && next == null))) {
+        val next = order.afterCompletion(repeatMode)
+        if (next == null) {
+            finishSession()
+        } else if (next == order.currentId) {
             // Starting a completed MediaPlayer replays it from the beginning.
             requestPlayback()
             publishPlayback()
-        } else if (next != null) {
-            openTrack(next, 1)
         } else {
-            finishSession()
+            openTrack(next, 1)
         }
     }
 
@@ -369,11 +371,7 @@ class PlaybackService : Service() {
     }
 
     private fun cycleRepeat() {
-        repeatMode = when (repeatMode) {
-            AudioRepeatMode.OFF -> AudioRepeatMode.ALL
-            AudioRepeatMode.ALL -> AudioRepeatMode.ONE
-            AudioRepeatMode.ONE -> AudioRepeatMode.OFF
-        }
+        repeatMode = repeatMode.next()
         settings.edit().putString("repeat", repeatMode.name).apply()
         publishPlayback()
     }

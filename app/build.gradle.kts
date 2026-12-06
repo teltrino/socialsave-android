@@ -16,8 +16,8 @@ android {
         applicationId = "com.sahab.downloader"
         minSdk = 31
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.5.1"
+        versionCode = 19
+        versionName = "1.5.2"
         testInstrumentationRunner = "com.sahab.downloader.DocumentationScreens"
         ndk { abiFilters += targetAbi?.let(::listOf) ?: supportedAbis }
     }
@@ -43,6 +43,7 @@ android {
     }
 }
 dependencies {
+    implementation(project(":core"))
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     testImplementation("junit:junit:4.13.2")

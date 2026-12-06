@@ -22,8 +22,8 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
-import android.text.format.Formatter
 import android.text.TextWatcher
+import android.text.format.Formatter
 import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
@@ -33,8 +33,8 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.BaseAdapter
 import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -46,6 +46,12 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.sahab.downloader.core.download.QueueDownloads
+import com.sahab.downloader.core.media.DownloadLinks
+import com.sahab.downloader.core.media.DownloadState
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.media.MediaRequest
+import com.sahab.downloader.core.media.SocialCookiePlatform
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -64,8 +70,9 @@ class MainActivity : Activity() {
         ALL("All"), ACTIVE("Active"), HISTORY("History"),
     }
 
+    private val queueDownloads by lazy { QueueDownloads(store) }
     private val store by lazy { DownloadStore.get(applicationContext) }
-    private val bookmarks by lazy { PlaybackBookmarks(applicationContext) }
+    private val bookmarks by lazy { androidPlaybackBookmarks(applicationContext) }
     private val files by lazy { LibraryMedia(applicationContext) }
     private val archives by lazy { PlaylistArchive(applicationContext) }
     private val socialCookies by lazy { SocialCookies(applicationContext) }
@@ -512,7 +519,7 @@ class MainActivity : Activity() {
     }
 
     private fun playlistOnly(link: String) =
-        PlaylistExtractor.canonicalUrl(link) != null && YouTubeLink.videoId(link) == null
+        YouTubePlaylistLink.canonicalUrl(link) != null && YouTubeLink.videoId(link) == null
 
     private fun queueSingle() {
         val link = Engine.link(draft) ?: return
@@ -529,7 +536,7 @@ class MainActivity : Activity() {
     }
 
     private fun enqueueSingle(request: MediaRequest, submittedLink: String = request.url) {
-        if (!editStore { store.enqueue(request) }) return
+        if (!editStore { queueDownloads.enqueue(request) }) return
         clearQueuedLink(submittedLink)
         queueFilter = QueueFilter.ALL
         navigate(Page.QUEUE)
@@ -537,7 +544,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearQueuedLink(link: String, isPlaylist: Boolean = false) {
-        fun matches(value: String) = (if (isPlaylist) PlaylistExtractor.canonicalUrl(value) else Engine.link(value)) == link
+        fun matches(value: String) = (if (isPlaylist) YouTubePlaylistLink.canonicalUrl(value) else Engine.link(value)) == link
         if (matches(draft)) {
             draft = ""
             downloader?.link?.setText("")
@@ -1554,7 +1561,7 @@ class MainActivity : Activity() {
     private fun showPlaylistForm(prefill: String) {
         hideKeyboard()
         val fields = column().apply { setPadding(dp(20), dp(10), dp(20), dp(12)) }
-        val url = input("YouTube playlist link", PlaylistExtractor.canonicalUrl(prefill).orEmpty(), url = true)
+        val url = input("YouTube playlist link", YouTubePlaylistLink.canonicalUrl(prefill).orEmpty(), url = true)
         val name = input("Name (optional)", "")
         var kind = if (page == Page.DOWNLOAD) format else MediaKind.AUDIO
         var video = videoIndex
@@ -1586,10 +1593,10 @@ class MainActivity : Activity() {
             .setPositiveButton("Save and download", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val link = PlaylistExtractor.canonicalUrl(url.text.toString())
+                val link = YouTubePlaylistLink.canonicalUrl(url.text.toString())
                 when {
                     link == null -> url.error = "Enter a valid YouTube playlist link"
-                    PlaylistExtractor.isLikedVideos(link) ->
+                    YouTubePlaylistLink.isLikedVideos(link) ->
                         url.error = "Liked videos is private. Use a public or unlisted playlist for your tracks."
                     else -> if (editStore {
                         val id = store.savePlaylist(link, name.text.toString().trim(), kind,
@@ -1656,7 +1663,7 @@ class MainActivity : Activity() {
                 removeFileFromPlaylist(playlist.id, job.id)
             })
             if (job.state == DownloadState.COMPLETE && job.uri == null && Engine.link(job.request.url) == job.request.url) {
-                add("Download file" to { editStore { store.enqueue(job.request); startQueue() } })
+                add("Download file" to { editStore { queueDownloads.enqueue(job.request); startQueue() } })
             }
             when (job.state) {
                 DownloadState.QUEUED, DownloadState.RUNNING -> add("Cancel download" to {
@@ -1664,14 +1671,14 @@ class MainActivity : Activity() {
                 })
                 DownloadState.FAILED, DownloadState.CANCELED -> {
                     add("Retry download" to {
-                        editStore { if (store.retry(job.id)) startQueue() }
+                        editStore { if (queueDownloads.retry(job.id)) startQueue() }
                     })
                     val platform = SocialCookiePlatform.forUrl(job.request.url)
                     if (job.request.kind == MediaKind.VIDEO && platform != null && socialCookies.sessionId(platform) != null) {
                         add("Retry with ${platform.label} session" to {
                             val sessionId = socialCookies.sessionId(platform)
                             if (sessionId == null) toast("Import a session for ${platform.label} first")
-                            else editStore { if (store.retry(job.id, socialSessionId = sessionId)) startQueue() }
+                            else editStore { if (queueDownloads.retry(job.id, socialSessionId = sessionId)) startQueue() }
                         })
                     }
                     if (job.state == DownloadState.FAILED) add("View error details" to {

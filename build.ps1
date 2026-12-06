@@ -14,7 +14,7 @@ if (Test-Path -LiteralPath $localJava) {
 }
 $localSdk = Join-Path $PSScriptRoot '.tools/android-sdk'
 if (Test-Path -LiteralPath $localSdk) { $env:ANDROID_HOME = $localSdk }
-$gradleArgs = @("assemble$Configuration", 'lintDebug', 'testDebugUnitTest', '--console=plain')
+$gradleArgs = @("assemble$Configuration", 'lintDebug', ':core:test', 'testDebugUnitTest', '--console=plain')
 if ($Abi -ne 'universal') { $gradleArgs += "-PtargetAbi=$Abi" }
 if ($Configuration -eq 'Release') {
     if (-not $SigningProperties) { $SigningProperties = Join-Path $PSScriptRoot '.tools/signing.properties' }

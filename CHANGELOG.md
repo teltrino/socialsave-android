@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2
+
+- Move download queue, linked playlist sync, library deletion, and playback rules into a standalone Kotlin module.
+- Keep queue changes and playlist membership updates in a single SQLite transaction during sync.
+- Add regression coverage for download reuse, playlist order, transactional rollback, device-file deletion, and audio repeat.
+
 ## 1.5.1
 
 - Hide Android's status bar when opening a video and use a compact, two-row video controller.

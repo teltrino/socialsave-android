@@ -1,4 +1,4 @@
-package com.sahab.downloader
+package com.sahab.downloader.core.media
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,11 +50,9 @@ class DownloadLinksTest {
     @Test fun usesTheExistingBestAvailableSelectorForSocialVideoAndOldRetries() {
         val link = "https://www.facebook.com/reel/1234567890123456"
         val download = DownloadLinks.socialVideo(link)
-        val best = DownloadSettings.height(DownloadSettings.videoLabels.lastIndex)
         assertEquals(MediaKind.VIDEO, download.kind)
-        assertEquals(best, download.height)
-        assertEquals(best, DownloadLinks.retryHeight(download.copy(height = 720)))
-        assertFalse(DownloadSettings.videoFormat(download.height).contains("height<="))
+        assertEquals(BEST_AVAILABLE_HEIGHT, download.height)
+        assertEquals(BEST_AVAILABLE_HEIGHT, DownloadLinks.retryHeight(download.copy(height = 720)))
         assertEquals(720, DownloadLinks.retryHeight(download.copy(url = "https://youtu.be/aqz-KE-bpKQ", height = 720)))
         assertEquals(720, DownloadLinks.retryHeight(download.copy(kind = MediaKind.AUDIO, height = 720)))
     }

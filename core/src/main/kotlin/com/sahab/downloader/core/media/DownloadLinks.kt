@@ -1,9 +1,9 @@
-package com.sahab.downloader
+package com.sahab.downloader.core.media
 
 import java.net.URI
 import java.util.Locale
 
-internal object DownloadLinks {
+object DownloadLinks {
     private val facebook = setOf("facebook.com", "fb.com", "fb.watch")
     private val instagram = setOf("instagram.com", "instagr.am")
     private val tiktok = setOf("tiktok.com")
@@ -17,7 +17,7 @@ internal object DownloadLinks {
     fun isSocial(link: String) = matches(link, socialDomains)
     fun isYouTube(link: String) = matches(link, youtubeDomains)
 
-    fun socialVideo(link: String): MediaRequest = MediaRequest(publicPostLink(link), "", MediaKind.VIDEO, DownloadSettings.BEST_AVAILABLE)
+    fun socialVideo(link: String): MediaRequest = MediaRequest(publicPostLink(link), "", MediaKind.VIDEO, BEST_AVAILABLE_HEIGHT)
 
     fun isTwitterPost(link: String): Boolean = matches(link, twitter) &&
         parse(link)?.rawPath?.let(twitterPost::matches) == true
@@ -34,7 +34,7 @@ internal object DownloadLinks {
     }
 
     fun retryHeight(request: MediaRequest): Int =
-        if (request.kind == MediaKind.VIDEO && isSocial(request.url)) DownloadSettings.BEST_AVAILABLE else request.height
+        if (request.kind == MediaKind.VIDEO && isSocial(request.url)) BEST_AVAILABLE_HEIGHT else request.height
 
     private fun matches(link: String, domains: Set<String>): Boolean {
         val uri = parse(link) ?: return false

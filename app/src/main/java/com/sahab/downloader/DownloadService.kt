@@ -19,6 +19,12 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
+import com.sahab.downloader.core.media.DownloadLinks
+import com.sahab.downloader.core.media.DownloadState
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.media.SocialCookiePlatform
+import com.sahab.downloader.core.playlist.LinkedPlaylist
+import com.sahab.downloader.core.playlist.SyncPlaylist
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 import java.net.HttpURLConnection
@@ -62,6 +68,7 @@ class DownloadService : Service() {
     }
 
     private val store by lazy { DownloadStore.get(this) }
+    private val syncPlaylist by lazy { SyncPlaylist(store) }
     private val handler = Handler(Looper.getMainLooper())
     private val operationLock = Any()
     @Volatile private var operation: Operation? = null
@@ -158,9 +165,10 @@ class DownloadService : Service() {
         notifyIfAllowed(FOREGROUND_ID, notification("Checking ${playlist.title}…", -1))
         return try {
             work.checkActive()
-            val snapshot = PlaylistExtractor.read(this, playlist.url, work.processId)
-            work.checkActive()
-            store.finishSync(playlist, snapshot)
+            val selection = LinkedPlaylist(playlist.id, playlist.url, playlist.kind, playlist.height, playlist.audioQuality)
+            syncPlaylist.execute(selection) { url ->
+                PlaylistExtractor.read(this, url, work.processId).also { work.checkActive() }
+            }.syncMessage()
         } catch (e: Exception) {
             if (work.stopReason != null) {
                 store.pauseSync(playlist.id)

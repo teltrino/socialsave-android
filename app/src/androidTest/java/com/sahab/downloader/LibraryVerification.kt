@@ -4,6 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.playlist.LinkedPlaylist
+import com.sahab.downloader.core.playlist.PlaylistEntry
+import com.sahab.downloader.core.playlist.PlaylistSnapshot
+import com.sahab.downloader.core.playlist.SyncPlaylist
 
 internal class LibraryVerification(private val target: Context, private val fixtures: Context) {
     private val store = DownloadStore.get(target)
@@ -28,9 +33,9 @@ internal class LibraryVerification(private val target: Context, private val fixt
             check(archive.export(metadata, false) == ArchiveResult(1, 0))
             check(archive.export(complete, true) == ArchiveResult(1, 1))
 
-            val bookmarks = PlaybackBookmarks(target)
+            val bookmarks = androidPlaybackBookmarks(target)
             bookmarks.save(first.id, 10_000)
-            check(PlaybackBookmarks(target).position(first.id) == 10_000L)
+            check(androidPlaybackBookmarks(target).position(first.id) == 10_000L)
             check(library.delete(first))
             check(library.canRead(original) && bookmarks.position(first.id) == 0L)
             check(store.playlistJobs(playlist).isEmpty())
@@ -55,6 +60,39 @@ internal class LibraryVerification(private val target: Context, private val fixt
             listOf(original, metadata, complete).forEach { target.contentResolver.delete(it, null, null) }
         }
         verifyFolders()
+        verifyLinkedSync()
+    }
+
+    private fun verifyLinkedSync() {
+        val source = "https://www.youtube.com/playlist?list=PL-TellawyVerification"
+        val firstUrl = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+        val first = PlaylistEntry(mediaKey(firstUrl), firstUrl, "First")
+        val secondUrl = "https://www.youtube.com/watch?v=ODDRRXMi22E"
+        val second = PlaylistEntry(mediaKey(secondUrl), secondUrl, "Second")
+        val id = store.savePlaylist(source, "Custom title", MediaKind.AUDIO, 0, "0")
+        val playlist = LinkedPlaylist(id, source, MediaKind.AUDIO, 0, "0")
+        val sync = SyncPlaylist(store)
+
+        check(store.requestSync(id) && store.takeSync()?.id == id)
+        val initial = checkNotNull(sync.execute(playlist) { PlaylistSnapshot("Source title", listOf(first, second), 0) })
+        check(initial.queued == 2 && store.playlistJobs(id).map(DownloadJob::id) == initial.jobIds)
+        check(store.reorderPlaylist(id, initial.jobIds.asReversed()))
+        check(store.requestSync(id) && store.takeSync()?.id == id)
+
+        val before = store.jobs()
+        check(runCatching {
+            store.commitSync(id, "Ignored title") { editor ->
+                editor.insert(before.first().request.copy(url = "https://youtu.be/12345678901"))
+                error("Force a rollback before updating membership")
+            }
+        }.isFailure)
+        check(store.jobs() == before)
+
+        val refreshed = checkNotNull(sync.execute(playlist) { PlaylistSnapshot("New source title", listOf(first, second), 0) })
+        check(refreshed.queued == 0 && refreshed.waiting == 2 && store.jobs() == before)
+        check(store.playlistJobs(id).map(DownloadJob::id) == initial.jobIds.asReversed())
+        check(store.playlists().single().title == "Custom title")
+        check(store.removePlaylist(id))
     }
 
     private fun verifyFolders() {

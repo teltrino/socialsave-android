@@ -1,5 +1,6 @@
 package com.sahab.downloader
 
+import com.sahab.downloader.core.media.SocialCookiePlatform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

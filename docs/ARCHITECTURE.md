@@ -2,6 +2,33 @@
 
 SocialSave for Android (distributed as Tellawy downloader) is a native Kotlin app. Extraction and media processing run on the device, without an application backend. Media websites, YouTube oEmbed, and GitHub releases remain external services.
 
+## Source code dependencies
+
+Tellawy uses the Dependency Rule from [The Clean Architecture](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html). The Kotlin/JVM module [`:core`](../core) has no dependency on `:app` or the Android SDK. Android code calls the use cases and implements the interfaces those use cases own.
+
+```mermaid
+flowchart LR
+    UI["MainActivity and Android services"] --> UseCases["Core use cases"]
+    Adapters["SQLite, MediaStore, preferences, and extractor adapters"] --> Ports["Core ports and request/result models"]
+    UseCases --> Ports
+    UseCases --> Rules["Core media, playlist, and playback rules"]
+```
+
+| Location | Responsibility |
+| --- | --- |
+| `core/media` | Download requests, quality matching, and supported social links. |
+| `core/download` | Queue submission and retry. Reuses an active match with the same format and session, and preserves the job ID when filling a missing-media backup reference. |
+| `core/playlist` | Reads a playlist snapshot through a source interface, decides which media to reuse or queue, and applies exclusions and custom order. |
+| `core/playback` | Audio queue order, shuffle and repeat rules, and the checkpoint policy for resuming offline playback. |
+| `core/library` | Folder name validation and the steps for deleting saved media and its playback checkpoint. |
+| `:app` | Views, Android lifecycles, player and file-picker integration, SQLite queries and migrations, JSON parsing, engine requests, notifications, and backup ZIP handling. |
+
+The sync path illustrates both directions of the boundary. `DownloadService` invokes `SyncPlaylist`. The use case reads a plain playlist snapshot through `PlaylistSource` and asks `PlaylistSyncStore` to commit the result. The SQLite adapter maps its rows to core input types. Queue writes, playlist membership, and sync status commit in one transaction, so a failed sync cannot leave a partially applied playlist.
+
+Run the core tests with `./gradlew :core:test`. They exercise the rules with in-memory implementations of the ports. The Android instrumentation suite also exercises sync and transaction rollback against SQLite alongside the library and backup flows.
+
+## Runtime flow
+
 ![SocialSave runtime architecture: Kotlin UI and cached previews, foreground download service, embedded yt-dlp/Python/QuickJS through youtubedl-android, FFmpeg processing, private staging and MediaStore, and verified engine updates.](images/socialsave-runtime.png)
 
 [Full-size PNG](images/socialsave-runtime.png) · [Editable SVG](images/socialsave-runtime.svg)
@@ -18,9 +45,12 @@ flowchart TD
     Preview --> Cache[Local preview cache]
     Preview --> OEmbed[YouTube oEmbed]
     Preview -->|Fallback / other sites| Engine[Engine]
-    UI --> Store[SQLite download and playlist store]
+    UI --> Queue[QueueDownloads use case]
+    Queue --> Store[SQLite download and playlist store]
     Store <--> Service[Foreground DownloadService]
-    Service --> Playlist[YouTube playlist extraction]
+    Service --> Sync[SyncPlaylist use case]
+    Sync --> Store
+    Sync --> Playlist[YouTube playlist extraction]
     Playlist --> Engine
     Service --> Engine
     Engine --> YTDLP[yt-dlp + Python + QuickJS]
@@ -38,14 +68,14 @@ flowchart TD
 | Component | Responsibility |
 | --- | --- |
 | `MainActivity` | Download, playlists, queue and library screens, with shared links, automatic previews, and player controls. |
-| `LinkPreview` / `YouTubeLink` | Lightweight YouTube metadata, canonical IDs, a bounded 24-hour local cache, and extractor fallback. |
-| `PlaylistExtractor` | Canonical YouTube playlist URLs and ordered, metadata-only retrieval with yt-dlp. |
+| `LinkPreview` | Lightweight YouTube metadata, a bounded 24-hour local cache, and extractor fallback. |
+| `PlaylistExtractor` | YouTube link validation, media IDs, and conversion of yt-dlp JSON to an ordered playlist snapshot. |
 | `Engine` | Native runtime initialization, requests, disk caching, serialized extraction/installation, and checksum-verified updates. |
 | `DownloadStore` | SQLite jobs, local and linked playlists, mixed-media folders, ordered membership, shared media references, and recovery of interrupted state. |
 | `DownloadService` | Sequential foreground sync and download operations, cancellation, notifications, retry, FFmpeg processing, and MediaStore publishing. |
 | `PublicSocialVideo` | Direct MP4 retrieval for eligible public Facebook Reels, staged for publishing by `DownloadService`. |
 | `PlaybackService` | Offline audio playback from MediaStore, with a selectable playback queue, Shuffle, Repeat, and a platform MediaSession for system controls. |
-| `VideoActivity` / `PlaybackBookmarks` | Local video playback and playback checkpoints that survive app restarts. |
+| `VideoActivity` / `PreferencesPlaybackBookmarkStore` | Local video playback and persistence for playback checkpoints. |
 | `LibraryMedia` / `PlaylistArchive` | File-picker imports, storage size reporting, explicit file removal, and portable playlist backups with optional media copies. |
 | `DownloadSettings` / `NetworkFailure` | Format selectors and network failure classification. |
 

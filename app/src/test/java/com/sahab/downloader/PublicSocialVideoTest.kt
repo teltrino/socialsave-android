@@ -1,5 +1,7 @@
 package com.sahab.downloader
 
+import com.sahab.downloader.core.media.DownloadLinks
+import com.sahab.downloader.core.media.MediaKind
 import org.junit.Assert.*
 import org.junit.Test
 

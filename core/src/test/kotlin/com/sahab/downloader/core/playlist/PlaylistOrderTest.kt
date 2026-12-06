@@ -1,4 +1,4 @@
-package com.sahab.downloader
+package com.sahab.downloader.core.playlist
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

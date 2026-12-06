@@ -19,3 +19,5 @@ object YouTubeLink {
         candidate?.takeIf { Regex("[A-Za-z0-9_-]{11}").matches(it) }
     } catch (_: Exception) { null }
 }
+
+fun mediaKey(url: String): String = YouTubeLink.videoId(url)?.let { "youtube:$it" } ?: url

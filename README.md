@@ -32,7 +32,9 @@ The Download preview crops the [*Big Buck Bunny* thumbnail](https://www.youtube.
 
 ## What you can do
 
-In **1.5.1**, the video player opens with the Android status bar hidden and uses a compact two-row controller. The audio player has five-second skip buttons. The keyboard stays closed on launch, and the download field clears when a link is saved to the queue.
+**1.5.2** moves download, playlist sync, library, and playback rules into a standalone Kotlin module. See the [architecture guide](docs/ARCHITECTURE.md) for the dependency boundaries and tests.
+
+The video player opens with the Android status bar hidden and uses a compact two-row controller. The audio player has five-second skip buttons. The keyboard stays closed on launch, and the download field clears when a link is saved to the queue.
 
 - **Download YouTube audio or video.** Paste or share a link, check its preview, and choose an MP4 resolution or MP3 bitrate.
 - **Save social videos.** Open **Social** for Facebook, Instagram, TikTok, and X (Twitter). Tellawy selects the best available MP4. Optional browser sessions use an encrypted, platform-specific cookie import for content your account can access.
@@ -49,8 +51,8 @@ Use a phone or tablet running **Android 12 or later**. Download the maintainer-s
 
 | APK variant | Device architectures | Size |
 | --- | --- | ---: |
-| [ARM64](https://github.com/teltrino/socialsave-android/releases/download/v1.5.1/Tellawy-downloader-1.5.1-arm64-v8a.apk) | `arm64-v8a` | 57.7 MiB |
-| [Universal](https://github.com/teltrino/socialsave-android/releases/download/v1.5.1/Tellawy-downloader-1.5.1.apk) | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |
+| [ARM64](https://github.com/teltrino/socialsave-android/releases/download/v1.5.2/Tellawy-downloader-1.5.2-arm64-v8a.apk) | `arm64-v8a` | 57.7 MiB |
+| [Universal](https://github.com/teltrino/socialsave-android/releases/download/v1.5.2/Tellawy-downloader-1.5.2.apk) | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |
 
 1. Open **YouTube** for a YouTube link and choose MP4 or MP3 and the quality.
 2. Open **Social** for a reel or social video link and tap **Download MP4**. Shared links from Facebook, Instagram, TikTok, and X open this tab automatically.
@@ -76,13 +78,13 @@ Tellawy is built in Kotlin with native Android views. It uses yt-dlp for extract
 With **JDK 17** and **Android SDK 35** installed, run the checks and build on Linux or macOS.
 
 ```sh
-bash ./gradlew testDebugUnitTest lintDebug assembleDebug
+bash ./gradlew :core:test testDebugUnitTest lintDebug assembleDebug
 ```
 
 On Windows, use the Gradle wrapper in PowerShell.
 
 ```powershell
-.\gradlew.bat testDebugUnitTest lintDebug assembleDebug
+.\gradlew.bat :core:test testDebugUnitTest lintDebug assembleDebug
 ```
 
 The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions checks the bundled engine checksum, runs unit tests and Android lint, and builds the debug APK. See the [build guide](docs/BUILDING.md) for APK variants and signing.

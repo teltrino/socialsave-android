@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "TellawyDownloader"
-include(":app")
+include(":app", ":core")

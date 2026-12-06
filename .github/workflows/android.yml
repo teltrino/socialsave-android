@@ -42,7 +42,7 @@ jobs:
           assert hashlib.sha256((root / 'res/raw/ytdlp').read_bytes()).hexdigest() == manifest['sha256']
           PY
       - name: Test, lint, and build
-        run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+        run: bash ./gradlew --no-daemon :core:test testDebugUnitTest lintDebug assembleDebug
       - name: Upload debug APK and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -51,4 +51,5 @@ jobs:
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/reports/
+            core/build/reports/
           retention-days: 14

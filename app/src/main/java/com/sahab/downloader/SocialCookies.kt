@@ -5,6 +5,8 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import com.sahab.downloader.core.media.SocialCookiePlatform
+import com.sahab.downloader.core.media.isSocialSessionId
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -155,7 +157,7 @@ internal class SocialCookies(context: Context) {
 
     private fun readHeader(input: DataInputStream): String {
         require(input.readInt() == FORMAT)
-        return ByteArray(ID_BYTES).also(input::readFully).toString(Charsets.US_ASCII).also { require(isSessionId(it)) }
+        return ByteArray(ID_BYTES).also(input::readFully).toString(Charsets.US_ASCII).also { require(isSocialSessionId(it)) }
     }
 
     private fun file(platform: SocialCookiePlatform) = AtomicFile(File(privateDirectory, "${platform.name.lowercase(Locale.ROOT)}.bin"))
@@ -181,10 +183,8 @@ internal class SocialCookies(context: Context) {
         private const val FORMAT = 1
         private const val IV_BYTES = 12
         private const val ID_BYTES = 36
-        private val idPattern = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
         private val lock = Any()
         private var cleanedOnStart = false
 
-        fun isSessionId(value: String): Boolean = idPattern.matches(value)
     }
 }

@@ -2,10 +2,10 @@ package com.sahab.downloader
 
 import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDL
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import org.json.JSONObject
 
 data class MediaPreview(val title: String, val creator: String, val duration: Long = 0)
 

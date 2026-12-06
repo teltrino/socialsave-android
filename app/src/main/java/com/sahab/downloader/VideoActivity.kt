@@ -22,12 +22,14 @@ import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.SeekBar
 import android.widget.Toast
+import com.sahab.downloader.core.media.DownloadState
+import com.sahab.downloader.core.media.MediaKind
 import java.util.Locale
 import java.util.concurrent.Executors
 
 class VideoActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private val bookmarks by lazy { PlaybackBookmarks(this) }
+    private val bookmarks by lazy { androidPlaybackBookmarks(this) }
     private val videoPreferences by lazy { getSharedPreferences("video_player", MODE_PRIVATE) }
     private val subtitleReader = Executors.newSingleThreadExecutor()
     private lateinit var screen: VideoPlayerControls

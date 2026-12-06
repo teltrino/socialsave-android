@@ -1,4 +1,4 @@
-# Tellawy downloader 1.5.1
+# Tellawy downloader 1.5.2
 
 1. Transfer the signed APK to your Android 12+ phone and install it over the existing version. Use the ARM64 APK on compatible phones and the universal APK for the available ABIs.
 2. Paste a YouTube link into **YouTube** or share one from another app. Previews show the title and creator when available.

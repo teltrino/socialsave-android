@@ -2,14 +2,17 @@ package com.sahab.downloader
 
 import android.content.Context
 import android.net.Uri
-import org.json.JSONArray
-import org.json.JSONObject
+import com.sahab.downloader.core.library.checkedFolderName
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.media.MediaRequest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal data class ArchiveTrack(val id: Long, val request: MediaRequest, val key: String, val uri: String?)
 internal data class ArchivePlaylist(
@@ -146,7 +149,7 @@ internal class PlaylistArchive(context: Context) {
             val item = getJSONObject(index)
             val source = item.text("source", 8192)
             if (source.startsWith("local:")) UUID.fromString(source.removePrefix("local:"))
-            else require(PlaylistExtractor.canonicalUrl(source) == source && !PlaylistExtractor.isLikedVideos(source) && !source.endsWith("?list=WL"))
+            else require(YouTubePlaylistLink.canonicalUrl(source) == source && !YouTubePlaylistLink.isLikedVideos(source) && !source.endsWith("?list=WL"))
             val kind = MediaKind.valueOf(item.getString("kind"))
             val members = item.getJSONArray("members").items { getLong(it) }
             require(members.all { byId[it]?.request?.kind == kind })

@@ -13,13 +13,13 @@ Set `JAVA_HOME` and `ANDROID_HOME` to your installations, or open this project i
 Windows PowerShell:
 
 ```powershell
-.\gradlew.bat testDebugUnitTest lintDebug assembleDebug
+.\gradlew.bat :core:test testDebugUnitTest lintDebug assembleDebug
 ```
 
 Linux / macOS:
 
 ```sh
-bash ./gradlew testDebugUnitTest lintDebug assembleDebug
+bash ./gradlew :core:test testDebugUnitTest lintDebug assembleDebug
 ```
 
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. It is signed with a development key and is suitable for local testing. It cannot replace the maintainer-signed release APK; use an emulator or a separate test device, or uninstall the release first if you accept losing its local app data.

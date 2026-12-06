@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.sahab.downloader.core.library.DeleteSavedMedia
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.media.MediaRequest
 import java.io.File
 import java.io.InputStream
 import java.security.DigestInputStream
@@ -17,6 +20,7 @@ internal data class StoredMedia(val job: DownloadJob, val bytes: Long?)
 internal class LibraryMedia(private val app: Context) {
     private val resolver = app.contentResolver
     private val store = DownloadStore.get(app)
+    private val deleteSavedMedia = DeleteSavedMedia(store, ::deleteFile) { id -> androidPlaybackBookmarks(app).forget(id) }
 
     fun name(uri: Uri): String? = runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -101,19 +105,16 @@ internal class LibraryMedia(private val app: Context) {
 
     fun discard(file: LibraryFile) { runCatching { resolver.delete(file.uri, null, null) } }
 
-    fun delete(job: DownloadJob): Boolean {
-        val current = store.savedJob(job.id)?.takeIf { it.uri == job.uri } ?: return false
-        val address = checkNotNull(current.uri)
-        val uri = Uri.parse(address)
+    fun delete(job: DownloadJob): Boolean = deleteSavedMedia.execute(job.id, job.uri)
+
+    private fun deleteFile(reference: String) {
+        val uri = Uri.parse(reference)
         val changed = resolver.delete(uri, null, null)
         if (changed == 0) {
             val missing = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { !it.moveToFirst() } == true
             check(missing) { "Android could not delete this file." }
         }
-        if (!store.removeSavedFile(current.id, address)) return false
-        PlaybackBookmarks(app).forget(job.id)
-        return true
     }
 }
 

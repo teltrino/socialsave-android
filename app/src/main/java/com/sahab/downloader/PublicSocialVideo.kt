@@ -1,7 +1,7 @@
 package com.sahab.downloader
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.media.MediaRequest
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
@@ -10,6 +10,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** A direct MP4 path for public Facebook Reel pages. The caller keeps yt-dlp as a fallback. */
 internal object PublicSocialVideo {

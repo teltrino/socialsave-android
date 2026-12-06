@@ -1,4 +1,4 @@
-package com.sahab.downloader
+package com.sahab.downloader.core.playback
 
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -76,5 +76,18 @@ class AudioPlaybackOrderTest {
         assertTrue(order.currentIsMember)
         assertFalse(order.following(1, wrap = true).any())
         assertFalse(order.following(-1, wrap = true).any())
+    }
+
+    @Test fun completionRepeatsOnlyTracksStillInThePlaylist() {
+        val order = AudioPlaybackOrder()
+        order.start(listOf(1L), 1L, shuffle = false)
+
+        assertEquals(1L, order.afterCompletion(AudioRepeatMode.ONE))
+        assertEquals(1L, order.afterCompletion(AudioRepeatMode.ALL))
+        assertEquals(null, order.afterCompletion(AudioRepeatMode.OFF))
+
+        order.replace(listOf(2L))
+        assertEquals(2L, order.afterCompletion(AudioRepeatMode.ONE))
+        assertEquals(2L, order.afterCompletion(AudioRepeatMode.ALL))
     }
 }

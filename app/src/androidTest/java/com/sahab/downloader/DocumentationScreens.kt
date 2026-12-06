@@ -25,8 +25,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.VideoView
-import org.json.JSONObject
+import com.sahab.downloader.core.download.QueueDownloads
+import com.sahab.downloader.core.media.DownloadState
+import com.sahab.downloader.core.media.MediaKind
+import com.sahab.downloader.core.media.MediaRequest
 import java.io.File
+import org.json.JSONObject
 
 class DocumentationScreens : Instrumentation() {
     private var captureRequested = false
@@ -408,10 +412,10 @@ class DocumentationScreens : Instrumentation() {
         check(store.addPlaylistJobs(listening, audio) == audio.size)
         store.savePlaylist("https://www.youtube.com/playlist?list=PL-Tellawy-Demo", "Saved from YouTube", MediaKind.AUDIO, 0, "0")
 
-        store.enqueue(MediaRequest("https://example.com/lighting", "Lighting reference", MediaKind.VIDEO))
-        val canceled = store.enqueue(MediaRequest("https://example.com/color", "Color grading notes", MediaKind.VIDEO))
+        QueueDownloads(store).enqueue(MediaRequest("https://example.com/lighting", "Lighting reference", MediaKind.VIDEO))
+        val canceled = QueueDownloads(store).enqueue(MediaRequest("https://example.com/color", "Color grading notes", MediaKind.VIDEO))
         check(store.cancelQueued(canceled))
-        val failed = store.enqueue(MediaRequest("https://example.com/acoustic", "Acoustic sketches", MediaKind.AUDIO))
+        val failed = QueueDownloads(store).enqueue(MediaRequest("https://example.com/acoustic", "Acoustic sketches", MediaKind.AUDIO))
         check(store.writableDatabase.update("jobs", ContentValues().apply {
             put("state", DownloadState.FAILED.name)
             put("message", "Source unavailable")
@@ -438,7 +442,7 @@ class DocumentationScreens : Instrumentation() {
                 checkNotNull(resolver.openOutputStream(uri)).use { input.copyTo(it) }
             }
             check(resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 1)
-            return store.enqueue(MediaRequest("https://example.com/demo/${Uri.encode(title)}", title, kind)).also { id ->
+            return QueueDownloads(store).enqueue(MediaRequest("https://example.com/demo/${Uri.encode(title)}", title, kind)).also { id ->
                 check(store.writableDatabase.update("jobs", ContentValues().apply {
                     put("state", DownloadState.COMPLETE.name)
                     put("progress", 100)

@@ -3,6 +3,9 @@ package com.sahab.downloader
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
+import com.sahab.downloader.core.download.QueueDownloads
+import com.sahab.downloader.core.media.DownloadLinks
+import com.sahab.downloader.core.media.SocialCookiePlatform
 import java.io.File
 
 /** Uses test data in a fresh Android emulator. No requests to a website are made. */
@@ -39,13 +42,13 @@ internal class SessionVerification(private val target: Context) {
             }
             check(temporary?.exists() == false)
             val jobs = DownloadStore.get(target)
-            val guest = jobs.enqueue(publicRequest)
-            val authenticated = jobs.enqueue(publicRequest.copy(socialSessionId = first))
+            val guest = QueueDownloads(jobs).enqueue(publicRequest)
+            val authenticated = QueueDownloads(jobs).enqueue(publicRequest.copy(socialSessionId = first))
             check(guest != authenticated)
             check(jobs.queueJobs().first { it.id == guest }.request.socialSessionId == null)
             check(jobs.queueJobs().first { it.id == authenticated }.request.socialSessionId == first)
             check(jobs.cancelQueued(guest) && jobs.cancelQueued(authenticated))
-            check(jobs.retry(authenticated))
+            check(QueueDownloads(jobs).retry(authenticated))
             check(jobs.queueJobs().first { it.id == authenticated }.request.socialSessionId == null)
             check(jobs.cancelQueued(authenticated))
 
