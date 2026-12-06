@@ -672,9 +672,10 @@ class DownloadStore private constructor(private val app: Context) :
         job
     }
 
-    internal fun report(id: Long, message: String, progress: Int) = updateJob(id, "state = 'RUNNING'", ContentValues().apply {
+    internal fun report(id: Long, message: String, progress: Int, title: String? = null) = updateJob(id, "state = 'RUNNING'", ContentValues().apply {
         put("message", message)
         put("progress", progress)
+        if (title != null) put("title", title)
     })
 
     internal fun stagePublishedFile(id: Long, uri: Uri, mime: String) = updateJob(id, "state = 'RUNNING'", ContentValues().apply {

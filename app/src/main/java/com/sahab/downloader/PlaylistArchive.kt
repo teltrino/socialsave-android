@@ -5,6 +5,8 @@ import android.net.Uri
 import com.sahab.downloader.core.library.checkedFolderName
 import com.sahab.downloader.core.media.MediaKind
 import com.sahab.downloader.core.media.MediaRequest
+import com.sahab.downloader.core.spotify.SpotifyLink
+import com.sahab.downloader.core.spotify.SpotifyLinkKind
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.UUID
@@ -148,9 +150,13 @@ internal class PlaylistArchive(context: Context) {
         val playlists = root.getJSONArray("playlists").items { index ->
             val item = getJSONObject(index)
             val source = item.text("source", 8192)
-            if (source.startsWith("local:")) UUID.fromString(source.removePrefix("local:"))
-            else require(YouTubePlaylistLink.canonicalUrl(source) == source && !YouTubePlaylistLink.isLikedVideos(source) && !source.endsWith("?list=WL"))
             val kind = MediaKind.valueOf(item.getString("kind"))
+            val spotify = SpotifyLink.parse(source)
+            when {
+                source.startsWith("local:") -> UUID.fromString(source.removePrefix("local:"))
+                spotify != null -> require(spotify.kind == SpotifyLinkKind.PLAYLIST && spotify.url == source && kind == MediaKind.AUDIO)
+                else -> require(YouTubePlaylistLink.canonicalUrl(source) == source && !YouTubePlaylistLink.isLikedVideos(source) && !source.endsWith("?list=WL"))
+            }
             val members = item.getJSONArray("members").items { getLong(it) }
             require(members.all { byId[it]?.request?.kind == kind })
             ArchivePlaylist(source, item.text("title", 4096), kind, item.height(), item.quality(),

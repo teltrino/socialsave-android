@@ -9,6 +9,7 @@ import com.sahab.downloader.core.playlist.LinkedPlaylist
 import com.sahab.downloader.core.playlist.PlaylistEntry
 import com.sahab.downloader.core.playlist.PlaylistSnapshot
 import com.sahab.downloader.core.playlist.SyncPlaylist
+import com.sahab.downloader.core.spotify.SpotifyLink
 
 internal class LibraryVerification(private val target: Context, private val fixtures: Context) {
     private val store = DownloadStore.get(target)
@@ -61,6 +62,41 @@ internal class LibraryVerification(private val target: Context, private val fixt
         }
         verifyFolders()
         verifyLinkedSync()
+        verifySpotifyPlaylistBackup()
+    }
+
+    private fun verifySpotifyPlaylistBackup() {
+        val playlist = checkNotNull(SpotifyLink.parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"))
+        val track = checkNotNull(SpotifyLink.parse("https://open.spotify.com/track/1VsTvfmPwrJxIP5idldxX7"))
+        val html = """
+            <script id="__NEXT_DATA__" type="application/json">
+            {"props":{"pageProps":{"state":{"data":{"entity":{"uri":"${playlist.key}","title":"Spotify test",
+            "trackList":[{"uri":"${track.key}","title":"Test track","subtitle":"Test artist"},
+            {"uri":"spotify:episode:1VsTvfmPwrJxIP5idldxX7","title":"Episode"}]}}}}}}
+            </script>
+        """.trimIndent()
+        val snapshot = SpotifyCatalog.playlist(SpotifyCatalog.readEntity(html, playlist))
+        check(snapshot.entries.single().mediaKey == track.key && snapshot.unavailable == 1)
+
+        val id = store.savePlaylist(playlist.url, "", MediaKind.AUDIO, 0, "0")
+        val selection = LinkedPlaylist(id, playlist.url, MediaKind.AUDIO, 0, "0")
+        check(store.requestSync(id) && store.takeSync()?.id == id)
+        val sync = SyncPlaylist(store)
+        check(sync.execute(selection) { snapshot }?.queued == 1)
+        check(store.requestSync(id) && store.takeSync()?.id == id)
+        check(sync.execute(selection) { snapshot }?.waiting == 1)
+
+        val backup = document("Spotify playlist verification.zip", "application/zip")
+        try {
+            check(archive.export(backup, false) == ArchiveResult(1, 0))
+            check(store.removePlaylist(id))
+            check(archive.restore(backup) == ArchiveResult(1, 0))
+            val restored = store.playlists().single()
+            check(restored.url == playlist.url && store.playlistJobs(restored.id).single().request.url == track.url)
+            check(store.removePlaylist(restored.id))
+        } finally {
+            target.contentResolver.delete(backup, null, null)
+        }
     }
 
     private fun verifyLinkedSync() {

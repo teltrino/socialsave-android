@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0
+
+- Add a Spotify Download tab for public Spotify tracks and playlists. Tellawy looks for matching YouTube audio and queues MP3s through the existing download engine.
+- Save Spotify playlists under Playlists for future updates. Sync uses the items visible in Spotify's public preview and keeps local ordering and exclusions.
+- Check the title, artist, duration, and version before automatically selecting a YouTube source.
+
 ## 1.5.2
 
 - Move download queue, linked playlist sync, library deletion, and playback rules into a standalone Kotlin module.

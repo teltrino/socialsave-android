@@ -20,6 +20,7 @@ flowchart LR
 | `core/download` | Queue submission and retry. Reuses an active match with the same format and session, and preserves the job ID when filling a missing-media backup reference. |
 | `core/playlist` | Reads a playlist snapshot through a source interface, decides which media to reuse or queue, and applies exclusions and custom order. |
 | `core/playback` | Audio queue order, shuffle and repeat rules, and the checkpoint policy for resuming offline playback. |
+| `core/spotify` | Spotify link parsing and track matching by title, artist, duration, and recording version. |
 | `core/library` | Folder name validation and the steps for deleting saved media and its playback checkpoint. |
 | `:app` | Views, Android lifecycles, player and file-picker integration, SQLite queries and migrations, JSON parsing, engine requests, notifications, and backup ZIP handling. |
 
@@ -52,6 +53,10 @@ flowchart TD
     Sync --> Store
     Sync --> Playlist[YouTube playlist extraction]
     Playlist --> Engine
+    Sync --> Spotify[Spotify public metadata]
+    Service --> Match[Spotify track matching]
+    Match --> Spotify
+    Match --> Engine
     Service --> Engine
     Engine --> YTDLP[yt-dlp + Python + QuickJS]
     YTDLP --> FFmpeg[FFmpeg]
@@ -70,6 +75,7 @@ flowchart TD
 | `MainActivity` | Download, playlists, queue and library screens, with shared links, automatic previews, and player controls. |
 | `LinkPreview` | Lightweight YouTube metadata, a bounded 24-hour local cache, and extractor fallback. |
 | `PlaylistExtractor` | YouTube link validation, media IDs, and conversion of yt-dlp JSON to an ordered playlist snapshot. |
+| `SpotifyCatalog` / `SpotifyAudioSource` | Read public preview metadata and find a matching YouTube source before queuing or extracting audio. Spotify track IDs keep playlist membership and duplicate checks stable. |
 | `Engine` | Native runtime initialization, requests, disk caching, serialized extraction/installation, and checksum-verified updates. |
 | `DownloadStore` | SQLite jobs, local and linked playlists, mixed-media folders, ordered membership, shared media references, and recovery of interrupted state. |
 | `DownloadService` | Sequential foreground sync and download operations, cancellation, notifications, retry, FFmpeg processing, and MediaStore publishing. |

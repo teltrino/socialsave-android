@@ -1,5 +1,6 @@
 package com.sahab.downloader
 
+import com.sahab.downloader.core.spotify.SpotifyLink
 import java.net.URI
 import java.net.URLDecoder
 
@@ -20,4 +21,4 @@ object YouTubeLink {
     } catch (_: Exception) { null }
 }
 
-fun mediaKey(url: String): String = YouTubeLink.videoId(url)?.let { "youtube:$it" } ?: url
+fun mediaKey(url: String): String = YouTubeLink.videoId(url)?.let { "youtube:$it" } ?: SpotifyLink.parse(url)?.key ?: url

@@ -25,6 +25,8 @@ import com.sahab.downloader.core.media.MediaKind
 import com.sahab.downloader.core.media.SocialCookiePlatform
 import com.sahab.downloader.core.playlist.LinkedPlaylist
 import com.sahab.downloader.core.playlist.SyncPlaylist
+import com.sahab.downloader.core.spotify.SpotifyLink
+import com.sahab.downloader.core.spotify.SpotifyLinkKind
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 import java.net.HttpURLConnection
@@ -60,7 +62,7 @@ class DownloadService : Service() {
         val thread: Thread = Thread.currentThread()
         val processId = "queue-${System.nanoTime()}"
         @Volatile var stopReason: StopReason? = null
-        @Volatile var socialConnection: HttpURLConnection? = null
+        @Volatile var sourceConnection: HttpURLConnection? = null
 
         fun checkActive() {
             if (stopReason != null || Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -167,7 +169,12 @@ class DownloadService : Service() {
             work.checkActive()
             val selection = LinkedPlaylist(playlist.id, playlist.url, playlist.kind, playlist.height, playlist.audioQuality)
             syncPlaylist.execute(selection) { url ->
-                PlaylistExtractor.read(this, url, work.processId).also { work.checkActive() }
+                val spotify = SpotifyLink.parse(url)
+                val snapshot = if (spotify?.kind == SpotifyLinkKind.PLAYLIST) {
+                    SpotifyCatalog.playlist(spotifyEntity(work, spotify))
+                } else PlaylistExtractor.read(this, url, work.processId)
+                work.checkActive()
+                snapshot
             }.syncMessage()
         } catch (e: Exception) {
             if (work.stopReason != null) {
@@ -187,14 +194,16 @@ class DownloadService : Service() {
             work.checkActive()
             check(!staging.exists() || staging.deleteRecursively()) { "Could not clear interrupted download storage" }
             check(staging.mkdirs()) { "Could not prepare download storage" }
+            val spotify = SpotifyLink.parse(job.request.url)
+            val source = if (spotify == null) job else resolveSpotifyTrack(work, job, spotify)
             val file = if (sessionId == null) {
-                downloadPublicSocial(work, job, staging) ?: downloadWithEngine(work, job, staging)
+                downloadPublicSocial(work, source, staging) ?: downloadWithEngine(work, source, staging)
             } else {
                 downloadWithSocialSession(work, job, staging, sessionId)
             }
             work.checkActive()
-            report(work, job, "Saving to Downloads…", -1)
-            publish(work, job, file)
+            report(work, source, "Saving to Downloads…", -1)
+            publish(work, job, file, source.request.title.takeIf { spotify != null })
             DownloadState.COMPLETE
         } catch (e: Exception) {
             when (work.stopReason) {
@@ -219,6 +228,21 @@ class DownloadService : Service() {
         }
     }
 
+    private fun spotifyEntity(work: Operation, link: SpotifyLink) =
+        SpotifyCatalog.fetch(link, work::checkActive) { work.sourceConnection = it }.also { work.checkActive() }
+
+    private fun resolveSpotifyTrack(work: Operation, job: DownloadJob, link: SpotifyLink): DownloadJob {
+        require(link.kind == SpotifyLinkKind.TRACK && job.request.kind == MediaKind.AUDIO && job.request.socialSessionId == null) {
+            "Use Spotify Download to save Spotify tracks as MP3."
+        }
+        report(work, job, "Reading Spotify track…", -1)
+        val track = SpotifyCatalog.track(spotifyEntity(work, link))
+        val titledJob = job.copy(request = job.request.copy(title = track.displayTitle))
+        report(work, titledJob, "Finding a YouTube match…", -1, title = track.displayTitle)
+        val url = SpotifyAudioSource.resolve(this, track, work.processId, work::checkActive)
+        return titledJob.copy(request = titledJob.request.copy(url = url))
+    }
+
     private fun downloadWithSocialSession(work: Operation, job: DownloadJob, staging: File, sessionId: String): File {
         val platform = SocialCookiePlatform.forUrl(job.request.url)
             ?: throw SocialSessionUnavailable("Choose a supported HTTPS social video link to use a browser session.")
@@ -232,7 +256,7 @@ class DownloadService : Service() {
         if (!PublicSocialVideo.supports(job.request)) return null
         report(work, job, "Checking public reel…", -1)
         var lastUpdate = 0L
-        return PublicSocialVideo.download(job.request.url, staging, work::checkActive, { work.socialConnection = it }) { progress ->
+        return PublicSocialVideo.download(job.request.url, staging, work::checkActive, { work.sourceConnection = it }) { progress ->
             val now = SystemClock.elapsedRealtime()
             if (now - lastUpdate > 800) {
                 lastUpdate = now
@@ -335,7 +359,7 @@ class DownloadService : Service() {
         }
     }
 
-    private fun publish(work: Operation, job: DownloadJob, file: File) {
+    private fun publish(work: Operation, job: DownloadJob, file: File, resolvedTitle: String?) {
         val mime = checkNotNull(downloadMime(file.name))
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, file.name)
@@ -361,17 +385,17 @@ class DownloadService : Service() {
             work.checkActive()
             val visible = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
             check(contentResolver.update(uri, visible, null, null) > 0) { "Could not finish saving the download" }
-            val fallbackTitle = downloadTitle(file.name).takeIf { job.request.title.isBlank() || job.request.title == "New download" }
-            check(store.complete(job.id, fallbackTitle, uri, mime)) { "Could not finish recording the download" }
+            val title = resolvedTitle ?: downloadTitle(file.name).takeIf { job.request.title.isBlank() || job.request.title == "New download" }
+            check(store.complete(job.id, title, uri, mime)) { "Could not finish recording the download" }
         } catch (e: Exception) {
             runCatching { contentResolver.delete(uri, null, null) }
             throw e
         }
     }
 
-    private fun report(work: Operation, job: DownloadJob, message: String, percent: Int) {
+    private fun report(work: Operation, job: DownloadJob, message: String, percent: Int, title: String? = null) {
         if (work.stopReason != null || operation !== work) return
-        store.report(job.id, message, percent)
+        store.report(job.id, message, percent, title)
         notifyIfAllowed(FOREGROUND_ID, notification("${job.request.title} · $message", percent, job.id))
     }
 
@@ -407,7 +431,7 @@ class DownloadService : Service() {
         if (current.stopReason != null) return
         current.stopReason = reason
         Thread({
-            runCatching { current.socialConnection?.disconnect() }
+            runCatching { current.sourceConnection?.disconnect() }
             runCatching { YoutubeDL.getInstance().destroyProcessById(current.processId) }
             synchronized(operationLock) { if (operation === current) current.thread.interrupt() }
         }, "download-stop").start()

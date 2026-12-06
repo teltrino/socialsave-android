@@ -52,6 +52,8 @@ import com.sahab.downloader.core.media.DownloadState
 import com.sahab.downloader.core.media.MediaKind
 import com.sahab.downloader.core.media.MediaRequest
 import com.sahab.downloader.core.media.SocialCookiePlatform
+import com.sahab.downloader.core.spotify.SpotifyLink
+import com.sahab.downloader.core.spotify.SpotifyLinkKind
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -64,6 +66,7 @@ class MainActivity : Activity() {
         LIBRARY("Library", R.drawable.ic_tab_library),
         SOCIAL("Social", R.drawable.ic_tab_social),
         FOLDERS("Folders", R.drawable.ic_tab_library),
+        SPOTIFY("Spotify", R.drawable.ic_tab_spotify),
     }
 
     private enum class QueueFilter(val label: String) {
@@ -94,6 +97,7 @@ class MainActivity : Activity() {
     private val selectedFiles = linkedSetOf<Long>()
     private var draft = ""
     private var socialDraft = ""
+    private var spotifyDraft = ""
     private var pendingCookiePlatform: SocialCookiePlatform? = null
     private var format = MediaKind.VIDEO
     private var videoIndex = 0
@@ -111,6 +115,7 @@ class MainActivity : Activity() {
     private val nowPlaying by lazy { NowPlayingPanel(this, ::showPlaylistOrder) }
     private var downloader: DownloadViews? = null
     private var socialLink: EditText? = null
+    private var spotifyLink: EditText? = null
     private var refreshSocialSession: (() -> Unit)? = null
     private var list: ListViews? = null
     private var libraryProgress: AlertDialog? = null
@@ -143,6 +148,7 @@ class MainActivity : Activity() {
             it.getLongArray("selectedFiles")?.forEach(selectedFiles::add)
             draft = it.getString("draft").orEmpty()
             socialDraft = it.getString("socialDraft").orEmpty()
+            spotifyDraft = it.getString("spotifyDraft").orEmpty()
             pendingCookiePlatform = it.getString("cookiePlatform")?.let { name ->
                 SocialCookiePlatform.entries.firstOrNull { platform -> platform.name == name }
             }
@@ -229,17 +235,19 @@ class MainActivity : Activity() {
         body.removeAllViews()
         downloader = null
         socialLink = null
+        spotifyLink = null
         refreshSocialSession = null
         list = null
         val screen = when (page) {
             Page.DOWNLOAD -> downloadScreen()
             Page.SOCIAL -> socialScreen()
+            Page.SPOTIFY -> spotifyScreen()
             Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY, Page.FOLDERS -> listScreen()
         }
         body.addView(screen, FrameLayout.LayoutParams(-1, -1))
         body.requestFocus()
         nav.removeAllViews()
-        listOf(Page.DOWNLOAD, Page.SOCIAL, Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY).forEach { tab ->
+        listOf(Page.DOWNLOAD, Page.SOCIAL, Page.SPOTIFY, Page.PLAYLISTS, Page.QUEUE, Page.LIBRARY).forEach { tab ->
             val selected = tab == page || (tab == Page.LIBRARY && page == Page.FOLDERS)
             val tint = if (selected) ACCENT else MUTED
             nav.addView(column().apply {
@@ -343,8 +351,12 @@ class MainActivity : Activity() {
         content.gap(16)
         val download = button("Download MP4", primary = true) {
             val url = Engine.link(socialDraft) ?: return@button
-            if (DownloadLinks.isYouTube(url)) showLink(Page.DOWNLOAD, url)
-            else enqueueSingle(DownloadLinks.socialVideo(url), url)
+            val spotify = SpotifyLink.parse(url)
+            when {
+                spotify != null -> showLink(Page.SPOTIFY, spotify.url)
+                DownloadLinks.isYouTube(url) -> showLink(Page.DOWNLOAD, url)
+                else -> enqueueSingle(DownloadLinks.socialVideo(url), url)
+            }
         }
         content.addView(download)
         val useSession = button("Download with session") {
@@ -363,7 +375,11 @@ class MainActivity : Activity() {
         fun updateAction() {
             val url = Engine.link(socialDraft)
             download.isEnabled = url != null
-            download.text = if (url != null && DownloadLinks.isYouTube(url)) "Open YouTube tab" else "Download MP4"
+            download.text = when {
+                url != null && SpotifyLink.parse(url) != null -> "Open Spotify tab"
+                url != null && DownloadLinks.isYouTube(url) -> "Open YouTube tab"
+                else -> "Download MP4"
+            }
             val platform = url?.let(SocialCookiePlatform::forUrl)
             val available = platform != null && socialCookies.sessionId(platform) != null
             useSession.visibility = if (available) View.VISIBLE else View.GONE
@@ -377,6 +393,54 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = true
             addView(content)
         }
+    }
+
+    private fun spotifyScreen(): ScrollView {
+        val content = column().apply { setPadding(dp(24), dp(25), dp(24), dp(28)) }
+        content.addView(heading("Spotify Download"))
+        content.gap(6)
+        content.addView(text("Paste a public Spotify track or playlist link.", 15, MUTED))
+        content.gap(25)
+        val link = addLinkField(content, "Spotify link", spotifyDraft) { SpotifyLink.fromText(it)?.url }
+        spotifyLink = link
+        content.gap(16)
+        val download = button("Download MP3", primary = true) {
+            val source = SpotifyLink.fromText(spotifyDraft) ?: return@button
+            if (source.kind == SpotifyLinkKind.TRACK) {
+                enqueueSingle(MediaRequest(source.url, "Spotify track", MediaKind.AUDIO, height = 0))
+            } else enqueueSpotifyPlaylist(source)
+        }
+        content.addView(download)
+        content.gap(12)
+        content.addView(text(
+            "Audio is matched on YouTube and saved as MP3. Playlists use the tracks visible in Spotify’s public preview.",
+            14, MUTED,
+        ))
+        fun updateAction() {
+            val source = SpotifyLink.fromText(spotifyDraft)
+            download.isEnabled = source != null
+            download.text = if (source?.kind == SpotifyLinkKind.PLAYLIST) "Download playlist" else "Download MP3"
+        }
+        link.changed { spotifyDraft = it; updateAction() }
+        updateAction()
+        return ScrollView(this).apply {
+            isFillViewport = true
+            isFocusableInTouchMode = true
+            addView(content)
+        }
+    }
+
+    private fun enqueueSpotifyPlaylist(source: SpotifyLink) {
+        var id = 0L
+        if (!editStore {
+            id = store.savePlaylist(source.url, "", MediaKind.AUDIO, height = 0, audioQuality = "0")
+            store.requestSync(id)
+        }) return
+        clearQueuedLink(source.url)
+        hideKeyboard()
+        playlistId = id
+        show(Page.PLAYLISTS)
+        editStore { startQueue() }
     }
 
     private fun showCookiePlatforms() {
@@ -405,7 +469,12 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun addLinkField(content: LinearLayout, label: String, value: String): EditText {
+    private fun addLinkField(
+        content: LinearLayout,
+        label: String,
+        value: String,
+        linkFromClipboard: (String) -> String? = Engine::link,
+    ): EditText {
         content.addView(text(label, 15, strong = true))
         content.gap(8)
         val link = input("https://", value, url = true).apply {
@@ -420,7 +489,7 @@ class MainActivity : Activity() {
             addView(TellawyGlyph(this@MainActivity, TellawySymbol.LINK, MUTED), LinearLayout.LayoutParams(dp(34), dp(48)))
             addView(link, LinearLayout.LayoutParams(0, -2, 1f))
             addView(quietButton("Paste") {
-                val shared = Engine.link(clipboardText())
+                val shared = linkFromClipboard(clipboardText())
                 if (shared == null) toast("No media link in your clipboard") else link.setText(shared)
             })
         })
@@ -438,7 +507,7 @@ class MainActivity : Activity() {
         preview = null
         previewArtwork = null
         previewError = null
-        if (link != null && !playlistOnly(link) && !DownloadLinks.isSocial(link)) {
+        if (link != null && SpotifyLink.parse(link) == null && !playlistOnly(link) && !DownloadLinks.isSocial(link)) {
             previewLoading = true
             val token = generation
             val task = Runnable {
@@ -484,9 +553,10 @@ class MainActivity : Activity() {
         val link = Engine.link(draft)
         val directPlaylist = link != null && playlistOnly(link)
         val social = link != null && DownloadLinks.isSocial(link)
+        val spotify = SpotifyLink.fromText(draft) != null
         val info = preview
         val error = previewError
-        views.preview.visibility = if (link == null || directPlaylist || social) View.GONE else View.VISIBLE
+        views.preview.visibility = if (link == null || directPlaylist || social || spotify) View.GONE else View.VISIBLE
         if (previewArtwork == null) {
             views.art.setImageDrawable(null)
             views.art.visibility = View.GONE
@@ -494,12 +564,13 @@ class MainActivity : Activity() {
             views.art.setImageBitmap(previewArtwork)
             views.art.visibility = View.VISIBLE
         }
-        views.output.visibility = if (directPlaylist || social) View.GONE else View.VISIBLE
-        views.playlist.visibility = if (social) View.GONE else View.VISIBLE
+        views.output.visibility = if (directPlaylist || social || spotify) View.GONE else View.VISIBLE
+        views.playlist.visibility = if (social || spotify) View.GONE else View.VISIBLE
         views.details.visibility = if (error == null) View.GONE else View.VISIBLE
         views.download.visibility = if (directPlaylist) View.GONE else View.VISIBLE
-        views.download.isEnabled = link != null
+        views.download.isEnabled = link != null || spotify
         views.download.text = when {
+            spotify -> "Open Spotify tab"
             social -> "Open Social tab"
             format == MediaKind.AUDIO -> "Download MP3"
             else -> "Download MP4"
@@ -522,6 +593,10 @@ class MainActivity : Activity() {
         YouTubePlaylistLink.canonicalUrl(link) != null && YouTubeLink.videoId(link) == null
 
     private fun queueSingle() {
+        SpotifyLink.fromText(draft)?.let { spotify ->
+            showLink(Page.SPOTIFY, spotify.url)
+            return
+        }
         val link = Engine.link(draft) ?: return
         if (DownloadLinks.isSocial(link)) {
             showLink(Page.SOCIAL, link)
@@ -544,7 +619,11 @@ class MainActivity : Activity() {
     }
 
     private fun clearQueuedLink(link: String, isPlaylist: Boolean = false) {
-        fun matches(value: String) = (if (isPlaylist) YouTubePlaylistLink.canonicalUrl(value) else Engine.link(value)) == link
+        fun matches(value: String): Boolean = when {
+            isPlaylist -> YouTubePlaylistLink.canonicalUrl(value) == link
+            SpotifyLink.parse(link) != null -> SpotifyLink.fromText(value)?.url == link
+            else -> Engine.link(value) == link
+        }
         if (matches(draft)) {
             draft = ""
             downloader?.link?.setText("")
@@ -552,6 +631,10 @@ class MainActivity : Activity() {
         if (matches(socialDraft)) {
             socialDraft = ""
             socialLink?.setText("")
+        }
+        if (matches(spotifyDraft)) {
+            spotifyDraft = ""
+            spotifyLink?.setText("")
         }
     }
 
@@ -576,7 +659,7 @@ class MainActivity : Activity() {
             Page.QUEUE -> "Queue"
             Page.LIBRARY -> "Library"
             Page.FOLDERS -> if (folder == null) "Folders" else ""
-            Page.DOWNLOAD, Page.SOCIAL -> error("Link entry uses its own screen")
+            Page.DOWNLOAD, Page.SOCIAL, Page.SPOTIFY -> error("Link entry uses its own screen")
         })
         val options = when (page) {
             Page.PLAYLISTS -> if (selected == null) {
@@ -598,7 +681,7 @@ class MainActivity : Activity() {
             } else iconControl(TellawySymbol.MORE, "Folder options") { anchor ->
                 store.folders().firstOrNull { it.id == folder }?.let { showFolderActions(it, anchor) }
             }
-            Page.DOWNLOAD, Page.SOCIAL -> null
+            Page.DOWNLOAD, Page.SOCIAL, Page.SPOTIFY -> null
         }
         view.addView(row().apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -854,7 +937,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            Page.DOWNLOAD, Page.SOCIAL -> emptyList()
+            Page.DOWNLOAD, Page.SOCIAL, Page.SPOTIFY -> emptyList()
         }
         val selectable = rows.mapNotNull { (it as? Row.Media)?.item?.takeIf(::isReady)?.id }
         val changed = selectedFiles.retainAll(selectable.toSet())
@@ -929,8 +1012,12 @@ class MainActivity : Activity() {
 
     private fun playlistRow(playlist: SavedPlaylist): View {
         val audio = playlist.kind == MediaKind.AUDIO
-        val source = if (playlist.isLocal) "On device" else "YouTube"
-        val caption = if (playlist.syncing) "Checking YouTube…" else "${if (audio) "Audio" else "Video"} · $source"
+        val source = when {
+            playlist.isLocal -> "On device"
+            SpotifyLink.parse(playlist.url) != null -> "Spotify"
+            else -> "YouTube"
+        }
+        val caption = if (playlist.syncing) "Checking $source…" else "${if (audio) "Audio" else "Video"} · $source"
         return mediaRow(
             title = playlistTitle(playlist),
             caption = caption,
@@ -1093,15 +1180,23 @@ class MainActivity : Activity() {
     }
 
     private fun playlistTitle(playlist: SavedPlaylist) = playlist.title.ifBlank {
-        if (playlist.kind == MediaKind.AUDIO) "Audio playlist" else "Video playlist"
+        when {
+            SpotifyLink.parse(playlist.url) != null -> "Spotify playlist"
+            playlist.kind == MediaKind.AUDIO -> "Audio playlist"
+            else -> "Video playlist"
+        }
     }
 
     private fun jobTitle(job: DownloadJob) = job.request.title.ifBlank { Uri.parse(job.request.url).host ?: "Saved media" }
 
     private fun showPlaylistSource() {
         AlertDialog.Builder(this).setTitle("Add playlist")
-            .setItems(arrayOf("Create from library", "Link a YouTube playlist")) { _, index ->
-                if (index == 0) showLocalPlaylistForm() else showPlaylistForm("")
+            .setItems(arrayOf("Create from library", "Link a YouTube playlist", "Link a Spotify playlist")) { _, index ->
+                when (index) {
+                    0 -> showLocalPlaylistForm()
+                    1 -> showPlaylistForm("")
+                    else -> navigate(Page.SPOTIFY)
+                }
             }.show()
     }
 
@@ -2008,7 +2103,12 @@ class MainActivity : Activity() {
 
     private fun acceptShare(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
-        val link = Engine.link(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()) ?: return
+        val shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        SpotifyLink.fromText(shared)?.let { spotify ->
+            showLink(Page.SPOTIFY, spotify.url)
+            return
+        }
+        val link = Engine.link(shared) ?: return
         if (playlistOnly(link)) {
             navigate(Page.PLAYLISTS)
             showPlaylistForm(link)
@@ -2017,7 +2117,11 @@ class MainActivity : Activity() {
 
     private fun showLink(destination: Page, link: String) {
         navigate(destination)
-        val field = if (destination == Page.SOCIAL) socialLink else downloader?.link
+        val field = when (destination) {
+            Page.SOCIAL -> socialLink
+            Page.SPOTIFY -> spotifyLink
+            else -> downloader?.link
+        }
         field?.setText(link)
     }
 
@@ -2034,6 +2138,7 @@ class MainActivity : Activity() {
         outState.putLongArray("selectedFiles", selectedFiles.toLongArray())
         outState.putString("draft", draft)
         outState.putString("socialDraft", socialDraft)
+        outState.putString("spotifyDraft", spotifyDraft)
         outState.putString("cookiePlatform", pendingCookiePlatform?.name)
         outState.putInt("format", format.ordinal)
         outState.putInt("video", videoIndex)

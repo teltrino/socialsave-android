@@ -32,12 +32,13 @@ The Download preview crops the [*Big Buck Bunny* thumbnail](https://www.youtube.
 
 ## What you can do
 
-**1.5.2** moves download, playlist sync, library, and playback rules into a standalone Kotlin module. See the [architecture guide](docs/ARCHITECTURE.md) for the dependency boundaries and tests.
+**1.6.0** adds Spotify Download for public track and playlist links. Download, playlist sync, library, and playback rules are organized in a standalone Kotlin module. See the [architecture guide](docs/ARCHITECTURE.md) for the dependency boundaries and tests.
 
 The video player opens with the Android status bar hidden and uses a compact two-row controller. The audio player has five-second skip buttons. The keyboard stays closed on launch, and the download field clears when a link is saved to the queue.
 
 - **Download YouTube audio or video.** Paste or share a link, check its preview, and choose an MP4 resolution or MP3 bitrate.
 - **Save social videos.** Open **Social** for Facebook, Instagram, TikTok, and X (Twitter). Tellawy selects the best available MP4. Optional browser sessions use an encrypted, platform-specific cookie import for content your account can access.
+- **Bring over Spotify tracks and playlists.** Open **Spotify** and paste a public track or playlist link. Tellawy queues matching YouTube audio as MP3 and uses the tracks visible in Spotify's public playlist preview.
 - **Manage your queue.** Check progress, filter downloads by status, cancel active work, and retry or clear failed and canceled entries.
 - **Build playlists.** Create collections from local downloads or link a public or unlisted YouTube playlist for on-demand MP3 or MP4 downloads. Reorder tracks, remove them from individual playlists, and keep the original downloads in your library. New items go to the end of a linked playlist once you set a custom order.
 - **Browse and play offline.** Search and filter your library, then share completed files or play audio with Shuffle, Repeat, Up Next, and Android lock-screen controls.
@@ -51,13 +52,14 @@ Use a phone or tablet running **Android 12 or later**. Download the maintainer-s
 
 | APK variant | Device architectures | Size |
 | --- | --- | ---: |
-| [ARM64](https://github.com/teltrino/socialsave-android/releases/download/v1.5.2/Tellawy-downloader-1.5.2-arm64-v8a.apk) | `arm64-v8a` | 57.7 MiB |
-| [Universal](https://github.com/teltrino/socialsave-android/releases/download/v1.5.2/Tellawy-downloader-1.5.2.apk) | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.8 MiB |
+| [ARM64](https://github.com/teltrino/socialsave-android/releases/download/v1.6.0/Tellawy-downloader-1.6.0-arm64-v8a.apk) | `arm64-v8a` | 57.7 MiB |
+| [Universal](https://github.com/teltrino/socialsave-android/releases/download/v1.6.0/Tellawy-downloader-1.6.0.apk) | `arm64-v8a`, `armeabi-v7a`, `x86_64` | 149.9 MiB |
 
 1. Open **YouTube** for a YouTube link and choose MP4 or MP3 and the quality.
 2. Open **Social** for a reel or social video link and tap **Download MP4**. Shared links from Facebook, Instagram, TikTok, and X open this tab automatically.
-3. Find completed files in **Library** and in `Downloads/Tellawy downloader`. Android MediaStore makes the files available to other apps.
-4. To import a YouTube playlist, select **Set up new playlist** or open the **Playlists** tab.
+3. Open **Spotify** for a public Spotify track or playlist. Tellawy looks for matching YouTube audio and saves it as MP3.
+4. Find completed files in **Library** and in `Downloads/Tellawy downloader`. Android MediaStore makes the files available to other apps.
+5. To import a YouTube playlist, select **Set up new playlist** or open the **Playlists** tab.
 
 ## Supported sources and limits
 

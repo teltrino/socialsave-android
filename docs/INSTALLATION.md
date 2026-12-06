@@ -1,4 +1,4 @@
-# Tellawy downloader 1.5.2
+# Tellawy downloader 1.6.0
 
 1. Transfer the signed APK to your Android 12+ phone and install it over the existing version. Use the ARM64 APK on compatible phones and the universal APK for the available ABIs.
 2. Paste a YouTube link into **YouTube** or share one from another app. Previews show the title and creator when available.
@@ -9,6 +9,11 @@
 7. Play downloaded audio from **Library** or from the saved playlist. Android media controls let you manage playback with the screen locked.
 8. Choose **Playlists → Add playlist → Create from library**, select audio or video, and add files from the library. Open **Edit order**, drag a handle or enter a position, then choose **Save order**. Use a track’s menu to remove it from a playlist while keeping the file in the library.
 9. Open the audio player to use **Shuffle**, choose a repeat mode, or pick a track from **Up Next**.
+
+## Spotify Download
+
+- Open **Spotify** and paste a public Spotify track or playlist link. A track enters the MP3 queue. A playlist is saved under **Playlists**, where **Update offline** checks for newly available tracks.
+- Tellawy compares the title, artist, and duration against YouTube results. The MP3 comes from the matching YouTube source. Playlist updates use the tracks visible in Spotify's public preview, and an uncertain match is reported in Queue.
 
 ## Library and backups
 
